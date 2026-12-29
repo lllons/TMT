@@ -60,6 +60,8 @@ export interface AskOptions {
    * in the box). Without keys (or an empty list) the question takes a line.
    */
   keys?: string[];
+  /** Keep line mode when a draft was being typed, so a key already on its way answers nothing. */
+  guard?: boolean;
   /** What the footer under the box says while the question is open. */
   footer?: string;
   /**
@@ -177,6 +179,7 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     hint: string;
     footer: string;
     keys: string[];
+    guard: boolean;
     bare: boolean;
     draft: { value: string; cursor: number; pastes: string[]; placeholderVisible: boolean };
     resolve: (line: string | null) => void;
@@ -236,7 +239,8 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     const shown = editor.value;
     editor.reset();
     // A one-key question has no use for Enter.
-    if (asking?.keys.length) return;
+    // For an approval, Enter is the refusal it always was.
+    if (asking?.keys.length) return asking.guard ? closeAsk('') : undefined;
     // The answer to an open question, even an empty one, and not a task.
     if (asking) return closeAsk(line);
     if (!line.trim()) return;
@@ -265,7 +269,9 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
       case 'text': {
         // A one-key question: the first offered key typed is the answer.
         if (asking?.keys.length) {
-          const typed = [...event.text].find((char) => asking!.keys.includes(char));
+          // An approval takes one keypress on its own: a burst that happens to hold a key approves nothing.
+          const typed = asking.guard ? asking.keys.find((key) => key === event.text.toLowerCase())
+            : [...event.text].find((char) => asking!.keys.includes(char));
           if (typed !== undefined) closeAsk(typed);
           return;
         }
@@ -487,7 +493,7 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
         : { value: editor.value, cursor: editor.cursor, pastes: editor.pastes, placeholderVisible: editor.placeholderVisible };
       editor.reset();
       return new Promise((resolve) => {
-        asking = { hint: plain(askOptions.hint ?? ''), footer: plain(askOptions.footer ?? ''), keys: askOptions.keys ?? [], bare: askOptions.bare === true, draft, resolve };
+        asking = { hint: plain(askOptions.hint ?? ''), footer: plain(askOptions.footer ?? ''), keys: askOptions.guard && draft.value !== '' ? [] : askOptions.keys ?? [], guard: askOptions.guard === true, bare: askOptions.bare === true, draft, resolve };
         previous?.resolve(null);
         schedule();
       });

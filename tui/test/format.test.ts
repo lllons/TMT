@@ -9,9 +9,9 @@ import { displayWidth } from '../src/input/width.js';
 describe('approvalHint', () => {
   it('says which keys the approval takes, in order, and is short enough for the box', () => {
     const choices = [{ key: 'y', label: 'Run it once' }, { key: 'a', label: 'Allow it' }, { key: 'n', label: 'Refuse' }];
-    expect(approvalHint(choices, 'Type y and Enter to run it once, a to always allow it, or anything else to refuse:')).toBe('Press y, a or n then Enter');
-    expect(approvalHint(choices.slice(0, 2))).toBe('Press y or a then Enter');
-    expect(approvalHint(choices.slice(0, 1))).toBe('Press y then Enter');
+    expect(approvalHint(choices, 'Type y and Enter to run it once, a to always allow it, or anything else to refuse:')).toBe('Press y, a or n');
+    expect(approvalHint(choices.slice(0, 2))).toBe('Press y or a');
+    expect(approvalHint(choices.slice(0, 1))).toBe('Press y');
     expect(displayWidth(approvalHint(choices))).toBeLessThan(40);
   });
 

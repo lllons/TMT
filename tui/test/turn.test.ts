@@ -111,7 +111,7 @@ describe.each(SIZES)('a turn at %ix%i', (columns, rows) => {
     await run.showing('Run this command?');
     await run.term.settle();
     expectBoxOnFoot(run, rows);
-    expect(run.view().find(isField)!.trim()).toBe('▌ Press y, a or n then Enter');
+    expect(run.view().find(isField)!.trim()).toBe('▌ Press y, a or n');
     expect(run.view().some((row) => /^┃ Waiting for your approval…/.test(row))).toBe(rows > 8);
     save(run, columns, rows, 'approval');
     run.term.type('y');

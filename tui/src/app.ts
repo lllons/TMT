@@ -592,7 +592,7 @@ class App {
     } else {
       this.commitRendered(event.rows);
     }
-    void this.whileAsking(WAITING_FOR_APPROVAL, () => this.ask(approvalHint(choices, sentence), undefined, 'esc refuses · ctrl-c interrupts')).then((answer) => {
+    void this.whileAsking(WAITING_FOR_APPROVAL, () => this.ask(approvalHint(choices, sentence), choices.map(({ key }) => key), 'esc refuses · ctrl-c interrupts', true)).then((answer) => {
       if (!answer) return;
       const reply = approvalAnswer(answer.line, choices);
       this.answered(approvalEcho(reply, choices));
@@ -656,10 +656,10 @@ class App {
   }
 
   /** One question in the box. null when an interrupt took it back or the session is over. */
-  private async ask(hint: string | undefined, keys?: string[], footer?: string): Promise<{ line: string | null } | null> {
+  private async ask(hint: string | undefined, keys?: string[], footer?: string, guard = false): Promise<{ line: string | null } | null> {
     const slot = { abandoned: false };
     this.openAsk = slot;
-    const line = await this.screen!.ask({ hint, keys, footer });
+    const line = await this.screen!.ask({ hint, keys, footer, guard });
     if (this.openAsk === slot) this.openAsk = null;
     return slot.abandoned || this.finished ? null : { line };
   }
