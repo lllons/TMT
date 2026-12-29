@@ -60,6 +60,13 @@ misbehaves.
 the input caret to where you click. It is off because asking a terminal to report the
 mouse takes plain text selection away from it. The Python UI ignores it.
 
+**Theme** (in Settings directly under UI, saved in `.tmt_ui_theme`) picks the TypeScript
+UI's look: `TMT`, the signal-rail look and the default, or `Claude Code`, a look that
+resembles Claude Code. Pressing Enter on it cycles between the two, and like UI it takes
+effect on the next start. The row only appears while UI is `TYPESCRIPT` (moving UI back to
+Python hides it and keeps the choice), and `/config` shows a matching Theme line under the
+UI line in the same case. The Python UI ignores it.
+
 ### How the two halves talk
 
 The TypeScript UI starts `python TMT.py --backend-stdio` and speaks to it in JSON lines:

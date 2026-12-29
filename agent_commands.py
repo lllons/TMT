@@ -346,6 +346,12 @@ def _context(argument, session):
 def _config(argument, session):
     """The settings a request runs under. No secrets, by construction."""
     provider, model, workspace = _facts(session)
+    ui = agent_config.read_saved_ui()
+    # The theme is the TypeScript front end's alone, so it is only reported
+    # when that is the front end saved: a line for a setting nothing will read
+    # is a line asking to be misread. It sits directly under the UI line.
+    theme = ([("Theme", "%s  (takes effect next start)"
+               % agent_config.read_saved_theme())] if ui == "typescript" else [])
     rows = [("Model", _model_label(model, provider)),
             ("Provider", _provider_text(provider)),
             ("Effort", "%s  (%d max tokens, %d rounds per task)"
@@ -361,7 +367,8 @@ def _config(argument, session):
             # and not from a live value: a front end is chosen at launch and
             # never swapped under a running session, so the file is the one
             # thing that says what the NEXT start will do.
-            ("UI", "%s  (takes effect next start)" % agent_config.read_saved_ui()),
+            ("UI", "%s  (takes effect next start)" % ui),
+            *theme,
             ("Click to place caret", agent_config.read_saved_mouse()),
             ("Workspace", str(workspace)),
             ("Install", str(agent_config.INSTALL_DIR))]

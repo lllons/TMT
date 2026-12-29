@@ -262,6 +262,16 @@ UI_LABELS = {"python": "PYTHON", "typescript": "TYPESCRIPT"}
 # the three can change its wording without silently changing another's.
 MOUSE_LABELS = {"off": "OFF", "on": "ON"}
 
+# The sixth, and the only row that is not always there: the TypeScript front end
+# has two looks and the Python one has one, so a Theme row is a control only
+# while TypeScript is the saved UI. It is kept OUT of SETTINGS_ITEMS and
+# slipped in under the UI row by `settings_items`, so that tuple stays the rows
+# that are always there. Keyed by what `agent_config` stores like the others,
+# but in the words the two looks are called rather than upper case.
+THEME_LABELS = {"tmt": "TMT", "claude": "Claude Code"}
+THEME_ITEM = ("theme", "Theme",
+              "Takes effect next start. TMT or Claude Code")
+
 # One per keystroke, and the only thing the key screen ever echoes. ASCII on
 # purpose: it is drawn on every terminal, including the ones that cannot carry
 # the decorative glyphs.
@@ -2258,6 +2268,46 @@ def toggle_mouse():
     return mouse_text()
 
 
+def settings_items():
+    """The Settings rows as they are drawn now: SETTINGS_ITEMS, and Theme under UI.
+
+    The Theme row is only a control while the saved UI is TypeScript, so with
+    Python saved it is absent rather than shown and dead. Moving the UI row to
+    Python hides it and keeps the saved theme. Read from disk and guarded to
+    "no Theme row", like the rows' own readers, so a settings file that cannot
+    be read draws a menu.
+    """
+    try:
+        shown = agent_config.read_saved_ui() == "typescript"
+    except Exception:
+        shown = False
+    if not shown:
+        return SETTINGS_ITEMS
+    at = [item[0] for item in SETTINGS_ITEMS].index("ui") + 1
+    return SETTINGS_ITEMS[:at] + (THEME_ITEM,) + SETTINGS_ITEMS[at:]
+
+
+def theme_text():
+    """"TMT" or "Claude Code" for the TypeScript theme, read from disk each time."""
+    try:
+        return THEME_LABELS[agent_config.read_saved_theme()]
+    except Exception:
+        return THEME_LABELS[agent_config.DEFAULT_THEME]
+
+
+def toggle_theme():
+    """Cycle the theme (tmt, claude, tmt) and return what it now says. Never raises.
+
+    The same contract as `toggle_ui`, and cycled from disk for the same reason.
+    """
+    try:
+        current = agent_config.read_saved_theme()
+        agent_config.set_theme("claude" if current == "tmt" else "tmt")
+    except Exception:
+        pass
+    return theme_text()
+
+
 def _settings_suffix(entry):
     """The value drawn on the right of a Settings row, or "" for a screen.
 
@@ -2275,6 +2325,8 @@ def _settings_suffix(entry):
         return "  " + protocol_text()
     if entry == "ui":
         return "  " + ui_text()
+    if entry == "theme":
+        return "  " + theme_text()
     if entry == "mouse":
         return "  " + mouse_text()
     return ""
@@ -2295,7 +2347,8 @@ def render_settings_menu_frame(selected=0, stream=None, model_id=None, size=None
     width = _content_width(columns)
     provider_id = current_provider()
     model_id = model_id or agent_models.current_model()
-    label_width = max(display_width(item[1]) for item in SETTINGS_ITEMS)
+    items = settings_items()
+    label_width = max(display_width(item[1]) for item in items)
 
     lines = [
         "",
@@ -2331,7 +2384,7 @@ def render_settings_menu_frame(selected=0, stream=None, model_id=None, size=None
         _option_row(index == selected, item[1], item[2], stream, phase, width,
                     label_width,
                     suffix=_settings_suffix(item[0]))
-        for index, item in enumerate(SETTINGS_ITEMS)
+        for index, item in enumerate(items)
     ]
     tail = ["", _footer(stream, ("{up}/{down} Navigate", "Enter Select", "Esc Back"),
                         width)]
@@ -5199,12 +5252,15 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
     def on_key(key):
         if key in (None, "esc", "quit", "interrupt"):
             return "done"
+        # Read per key: the Theme row comes and goes with the UI row.
+        items = settings_items()
+        state["selected"] %= len(items)
         if key == "up":
-            state["selected"] = (state["selected"] - 1) % len(SETTINGS_ITEMS)
+            state["selected"] = (state["selected"] - 1) % len(items)
         elif key == "down":
-            state["selected"] = (state["selected"] + 1) % len(SETTINGS_ITEMS)
+            state["selected"] = (state["selected"] + 1) % len(items)
         elif key == "enter":
-            entry = SETTINGS_ITEMS[state["selected"]][0]
+            entry = items[state["selected"]][0]
             if entry == "back":
                 return "done"
             if entry == "projectcontext":
@@ -5228,6 +5284,8 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
                 # The fourth switch, toggled in place. Nothing on screen
                 # changes but the row: the front end is read at launch.
                 toggle_ui()
+            elif entry == "theme":
+                toggle_theme()
             elif entry == "mouse":
                 toggle_mouse()
             elif entry == "provider":

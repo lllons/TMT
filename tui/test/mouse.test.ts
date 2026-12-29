@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { layoutField, visibleField } from '../src/input/field.js';
 import { PROMPT_PREFIX as INK_PROMPT_PREFIX } from '../src/ink/layout.js';
+import { transcriptWidth } from '../src/ink/tier.js';
 import { MAX_CONTENT_WIDTH, PROMPT_PREFIX as LIVE_PROMPT_PREFIX } from '../src/live/frame.js';
 import type { SessionScreen } from '../src/live/session.js';
 import { FakeTerminal, isField, rowsWhere } from './harness.js';
@@ -28,7 +29,8 @@ async function setup(text: string, mouseCaret = true, columns = 80, rows = 24) {
   term.type(text);
   await term.settle();
   const fieldTop = rowsWhere(term.viewport(), isField)[0]!;
-  const inner = Math.min(MAX_CONTENT_WIDTH, columns - 1) - PROMPT_PREFIX;
+  // The Python box is capped and keeps a spare column; the Ink composer has the transcript's whole width.
+  const inner = (INK ? transcriptWidth(columns, rows) : Math.min(MAX_CONTENT_WIDTH, columns - 1)) - PROMPT_PREFIX;
   /** Click visible field row `row`, column `column` after the prefix, then type X and Enter. */
   const clickAndMark = async (row: number, column: number): Promise<string> => {
     term.type(`\x1b[<0;${PROMPT_PREFIX + column + 1};${fieldTop + row + 1}M\x1b[<0;${PROMPT_PREFIX + column + 1};${fieldTop + row + 1}m`);

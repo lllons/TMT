@@ -14,8 +14,14 @@
 //   renderInteractiveFrame and shouldClearTerminalForFrame): it is drawn
 //   without its trailing line break, and the next one erases the whole window
 //   from its home row, committed rows on it included -- on Windows whenever
-//   either frame is that tall. The frame is never taller than `rows - 1`, pad
-//   included (layout.ts), so Ink never takes it for one.
+//   either frame is that tall. The frame may be as tall as the window, pad
+//   included (layout.ts), so Ink is told the window has one row more than it
+//   has (`Sink.rows`) and never takes a frame for one.
+// - Ink ends every other frame with a line break, which on the window's last
+//   row would scroll it. The frame ends on that row (the footer is the
+//   window's last row), so the break is never written: Ink is made to forget
+//   its frame before every paint, the old one is erased here, and the cursor
+//   goes back to column 0 of the frame's last row.
 // - Ink's own resize handler (ink.js, `resized`) erases the rows it counted
 //   when it drew them, not the rows the terminal re-wrapped them into, and
 //   leaves stale rows behind. Ink is given a stdout of its own (`Sink`) that
@@ -27,8 +33,9 @@
 // given an inert stdin, so it never reads or puts the real one in raw mode.
 //
 // Where the blank rows go, as in the Python UI: output fills the window from
-// the top, the frame is held on the last rows by blank rows above it (the
-// pad), and the next output is written over them. A window made shorter keeps
+// the top row, the frame is held on the last rows by blank rows above it (the
+// pad: the window's rows less the record's on it and the frame's), and the
+// next output is written over them. A window made shorter keeps
 // its bottom and pushes its top rows into the scrollback (xterm.js because the
 // cursor is on the last row; Windows Terminal because it keeps the last
 // written row and the cursor in view; conhost because it keeps the cursor in
@@ -60,8 +67,9 @@ const up = (rows: number): string => (rows > 0 ? `\x1b[${rows}A` : '');
 export const CPR_TIMEOUT_MS = 250;
 
 /**
- * The stdout Ink writes to: the real one's size, its writes passed on only
- * while `open`, and no 'resize' events ever.
+ * The stdout Ink writes to: the real one's size (and a row more, see the top
+ * of this file), its writes passed on only while `open`, and no 'resize'
+ * events ever.
  */
 class Sink extends EventEmitter {
   readonly isTTY = true;
@@ -78,7 +86,7 @@ class Sink extends EventEmitter {
   }
 
   get rows(): number {
-    return this.out.rows || 24;
+    return (this.out.rows || 24) + 1;
   }
 
   write(data: string, callback?: () => void): boolean {
@@ -113,14 +121,12 @@ export class InkTerminal {
   private ink: Instance | undefined;
   // Each paint that commits is a new <Static>: written once, then done.
   private batch = 0;
-  // Ink has been told to forget its frame (`forget`) and has drawn none since.
-  private forgotten = false;
   // Every row of the frame, pad included, as plain text, as it was written.
-  // The cursor waits at column 0 of the row under the last of them: Ink ends
-  // its output with a line break and is given no cursor position.
+  // The cursor waits at column 0 of the last of them: the line break Ink ends
+  // its output with is not written, and Ink is given no cursor position.
   private drawn: string[] = [];
-  // Screen rows from the frame's top down to the cursor: one per drawn row,
-  // until a resize re-wraps them.
+  // Screen rows from the frame's top down to the cursor's: one per drawn row
+  // but the last, until a resize re-wraps them.
   private above = 0;
   // Rows of the frame a shrink pushed into the scrollback, as lines, oldest
   // first. Out of reach until a terminal that pulls rows back out of the
@@ -129,8 +135,6 @@ export class InkTerminal {
   private lost: string[] = [];
   // What the last resize found pushed out, kept as `lost` by the next paint.
   private losing: string[] | null = null;
-  // The rows under the frame's top no longer match `drawn` (a resize).
-  private dirty = false;
   private shown: string[] | null = null;
   private held = true;
   private content = 0;
@@ -159,7 +163,6 @@ export class InkTerminal {
     this.above = 0;
     this.lost = [];
     this.losing = null;
-    this.dirty = false;
     this.shown = null;
     this.sink.open = true;
   }
@@ -181,42 +184,34 @@ export class InkTerminal {
     // handed over) takes the answer it would have had on a silent terminal.
     if (this.awaiting > 0) this.settle();
     const lines = commits.flatMap(splitLines).map(sanitizeCommitLine);
-    // After a resize the old frame is erased here, by the rows the terminal
-    // re-wrapped it into, and Ink draws from where it was as if it had drawn
-    // nothing before.
-    const erase = this.dirty ? BEGIN_SYNC + up(this.above) + '\r' + ERASE_DOWN : '';
-    if (this.dirty) this.forget();
+    // The old frame is erased here, from its top row down (the cursor is on
+    // its last row), and Ink draws from there as if it had drawn nothing
+    // before. After a resize its rows are counted as the terminal re-wrapped
+    // them (`measure`).
+    const erase = BEGIN_SYNC + '\r' + up(this.above) + ERASE_DOWN;
+    this.forget();
     // Counted as the terminal will wrap them. It need not be exact: once the
     // window is full the clamp below makes it exact again.
     for (const line of lines) this.top += screenRows(line, this.columns);
-    // Ink ends what it draws with a line break, so a frame of no rows is still
-    // one blank row above the cursor.
+    // A frame of no rows still has the cursor's row.
     const body = frame.rows.length > 0 ? frame.plain : [''];
     this.content = body.length;
     // A frame that would cross the foot of the window scrolls it, and then
-    // ends on the row above the foot like every other frame.
-    if (this.top + this.content > this.rows - 1) this.top = Math.max(0, this.rows - 1 - this.content);
-    // A frame that is not held (a bare question) follows the output instead,
-    // with nothing under it but the cursor's row.
-    this.pad = hold ? Math.max(0, this.rows - 1 - this.top - this.content) : 0;
+    // ends on its last row like every other frame.
+    if (this.top + this.content > this.rows) this.top = Math.max(0, this.rows - this.content);
+    // A frame that is not held (a bare question) follows the output instead.
+    this.pad = hold ? Math.max(0, this.rows - this.top - this.content) : 0;
     // One write: Ink writes a frame in three (begin sync, the rows, end sync),
-    // and the erase after a resize goes in front of them.
+    // and the erase goes in front of them. The line break it closes the rows
+    // with is left off, and the cursor taken back to column 0 of the last one.
     const drawn = this.sink.gather(() => this.draw(lines, frame.rows));
-    if (!drawn && this.forgotten) {
-      // Ink found the same empty frame it had forgotten: nothing is drawn, and
-      // the cursor is on the frame's top row.
-      if (erase) this.out.write(erase + END_SYNC);
-      this.drawn = [];
-    } else {
-      if (erase || drawn) this.out.write(erase + drawn);
-      this.forgotten = false;
-      this.drawn = [...Array<string>(this.pad).fill(''), ...body];
-    }
-    this.above = this.drawn.length;
+    this.out.write(erase + (drawn ? drawn.replace(/\n((?:\x1b\[\?2026l)?)$/, '\r$1') : END_SYNC));
+    // Nothing drawn (Ink found the same empty frame it had forgotten): the cursor is on the frame's top row.
+    this.drawn = drawn ? [...Array<string>(this.pad).fill(''), ...body] : [];
+    this.above = Math.max(0, this.drawn.length - 1);
     // Output written at the frame's top separates it from rows it lost.
     this.lost = lines.length > 0 ? [] : this.losing ?? this.lost;
     this.losing = null;
-    this.dirty = false;
     this.shown = frame.rows;
     this.held = hold;
   }
@@ -230,11 +225,12 @@ export class InkTerminal {
    * window into the scrollback when it shrinks.
    *
    * Where the frame is follows from where the cursor is, because the cursor
-   * is parked under the frame. A terminal that re-wraps on a narrower window
-   * turns each old row into as many rows as it now needs, and those all sit
-   * above the cursor. A cursor in the input row would not do: xterm.js moves
-   * it down for every row re-wrapped below it, so its distance to the
-   * frame's top stops being knowable (measured; see test/live.test.ts).
+   * is parked at column 0 of the frame's last row, with nothing under it. A
+   * terminal that re-wraps on a narrower window turns each old row into as
+   * many rows as it now needs, and those all sit above the cursor. A cursor
+   * in the input row would not do: xterm.js moves it down for every row
+   * re-wrapped below it, so its distance to the frame's top stops being
+   * knowable (measured; see test/live.test.ts).
    * That is also why Ink is given no cursor position.
    */
   resize(): void {
@@ -254,7 +250,7 @@ export class InkTerminal {
     }, CPR_TIMEOUT_MS);
   }
 
-  /** The terminal's answer to a resize: the cursor, under the frame, is on `row` (1-based). */
+  /** The terminal's answer to a resize: the cursor, on the frame's last row, is on `row` (1-based). */
   report(row: number): void {
     if (this.awaiting === 0) return;
     this.awaiting -= 1;
@@ -267,7 +263,7 @@ export class InkTerminal {
   /** Take the frame down, give the cursor back, and let nothing of Ink's through until `open`. */
   close(): void {
     if (this.awaiting > 0) this.settle();
-    this.out.write(up(this.above) + '\r' + ERASE_DOWN + SHOW_CURSOR);
+    this.out.write('\r' + up(this.above) + ERASE_DOWN + SHOW_CURSOR);
     this.forget();
     this.mute();
     this.drawn = [];
@@ -316,7 +312,6 @@ export class InkTerminal {
     this.sink.open = false;
     this.ink?.clear();
     this.sink.open = open;
-    this.forgotten = true;
   }
 
   /** Stop waiting for an answer, and assume the cursor is on the foot. */
@@ -327,16 +322,18 @@ export class InkTerminal {
   }
 
   /**
-   * Find the frame again, the cursor being on window row `cursor` (0-based).
-   * The frame as the terminal holds it now is the rows it lost to the
-   * scrollback earlier and the rows it drew, each re-wrapped at the new
-   * width; as many as fit sit directly above the cursor and are erased by the
-   * next paint, and the rest are above the window. Worked out from what was
-   * drawn, never from the last answer, so a second resize before the paint
-   * counts nothing twice.
+   * Find the frame again, the cursor being on window row `cursor` (0-based),
+   * at column 0 of the frame's last row. The frame as the terminal holds it
+   * now is the rows it lost to the scrollback earlier and the rows it drew
+   * above that last one, each re-wrapped at the new width; as many as fit
+   * sit directly above the cursor and are erased by the next paint, and the
+   * rest are above the window. The cursor's own row is erased from where it
+   * is down (xterm.js cuts it at a narrower width rather than wrapping it).
+   * Worked out from what was drawn, never from the last answer, so a second
+   * resize before the paint counts nothing twice.
    */
   private measure(cursor: number): void {
-    const lines = [...this.lost, ...this.drawn];
+    const lines = [...this.lost, ...this.drawn.slice(0, -1)];
     const heights = lines.map((line) => screenRows(line, this.columns));
     const total = heights.reduce((sum, rows) => sum + rows, 0);
     this.above = Math.min(total, cursor);
@@ -350,7 +347,6 @@ export class InkTerminal {
       this.losing.push(heights[index]! <= cut ? line : wrapPlain(line, this.columns).slice(0, cut).join(''));
       cut -= heights[index]!;
     }
-    this.dirty = true;
     this.shown = null;
   }
 }

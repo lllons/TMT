@@ -39,8 +39,8 @@ describe('the rail', () => {
       ['║', rows(Task, { text: long }, 200), '║'],
       ['┃', rows(Answer, { text: long + '\n\n- one\n- two' }, 200), '┃'],
       ['│', rows(ToolCall, { label: 'Bash', target: 'x'.repeat(300), tone: 'ok', message: long }, 200), '│'],
-      ['┃', rows(Dialog, { title: 'Run this command?', body: [long], options: [{ key: 'y', label: long }] }, 200).slice(2), '┃'],
-      ['│', rows(Header, { version: '0.1.1', workspace: long }, 200).slice(1, -1), '│'],
+      ['┃', rows(Dialog, { title: 'Run this command?', body: [long], options: [{ key: 'y', label: long }] }, 200).slice(1), '┃'],
+      ['│', rows(Header, { version: '0.1.1', workspace: long }, 200), '│'],
     ];
     for (const [, out, rail] of blocks) {
       fits(out, 200);
@@ -153,31 +153,31 @@ describe('the task', () => {
 });
 
 describe('the answer', () => {
-  it.each(WIDTHS)('is a blank row, the markdown on a heavy rail, and a blank row (%i columns)', (width) => {
+  it.each(WIDTHS)('is the markdown on a heavy rail, with no blank row around it (%i columns)', (width) => {
     const out = rows(Answer, { text: '## Done\n\nI wrote **notes.txt**.\n\n- one\n- two' }, width);
-    expect(out).toEqual(['', '┃ Done', '┃', '┃ I wrote notes.txt.', '┃', '┃ - one', '┃ - two', '']);
+    expect(out).toEqual(['┃ Done', '┃', '┃ I wrote notes.txt.', '┃', '┃ - one', '┃ - two']);
     fits(out, width);
   });
 
   it('has the rail green on every row of the block, the blank rows inside it included, and none outside it', () => {
     const out = rows(Answer, { text: 'one\n\ntwo' }, 40, true);
     const rail = `${fgCode(GREEN, true)}┃\x1b[39m`;
-    expect(out).toEqual(['', `${rail} one`, rail, `${rail} two`, '']);
+    expect(out).toEqual([`${rail} one`, rail, `${rail} two`]);
   });
 
   it('wraps a long line at the block width less the gutter, and says nothing for an empty answer', () => {
     const out = rows(Answer, { text: 'word '.repeat(30).trim() }, 40);
     expect(out.length).toBeGreaterThan(3);
     fits(out, 40);
-    for (const row of out.slice(1, -1)) expect(row.startsWith('┃ ')).toBe(true);
+    for (const row of out) expect(row.startsWith('┃ ')).toBe(true);
     expect(rows(Answer, { text: '' }, 40)).toEqual(['']);
   });
 
   it('has inline code and links in the reference hue and a quote\'s bar dim', () => {
     const out = rows(Answer, { text: 'run `npm test`\n\n> said so' }, 80, true);
-    expect(out[1]).toContain(`${fgCode(INFO, true)}npm test\x1b[39m`);
-    expect(out[3]).toContain('\x1b[2m┇\x1b[22m');
-    expect(rows(Answer, { text: '> said so' }, 80)[1]).toBe('┃ ┇ said so');
+    expect(out[0]).toContain(`${fgCode(INFO, true)}npm test\x1b[39m`);
+    expect(out[2]).toContain('\x1b[2m┇\x1b[22m');
+    expect(rows(Answer, { text: '> said so' }, 80)[0]).toBe('┃ ┇ said so');
   });
 });
 
@@ -214,17 +214,17 @@ describe('a dialog', () => {
     options: [{ key: 'y', label: 'Run it once' }, { key: 'a', label: 'Allow `npm test` in this project from now on' }, { key: 'n', label: 'Refuse' }],
   };
 
-  it.each(WIDTHS)('is a heavy rule, a railed title, the text indented two columns, and the keys (%i columns)', (width) => {
+  it.each(WIDTHS)('is a heavy rule as wide as the block, a railed title, the text indented two columns, and the keys (%i columns)', (width) => {
     const out = rows(Dialog, props, width);
-    expect(out.slice(0, 3)).toEqual(['', '━'.repeat(width), '┃ Run this command?']);
-    expect(out[3]!.startsWith('┃   TMT')).toBe(true);
+    expect(out.slice(0, 2)).toEqual(['━'.repeat(width), '┃ Run this command?']);
+    expect(out[2]!.startsWith('┃   TMT')).toBe(true);
     expect(out).toContain('┃       npm test');
     expect(out).toContain('┃');
     const keys = out.filter((row) => /^┃ [yan] {2}/.test(row));
     expect(keys.map((row) => row.slice(0, 3))).toEqual(['┃ y', '┃ a', '┃ n']);
     expect(out.filter((row) => row === '┃ n  Refuse')).toHaveLength(1);
     // Every row under the rule is on the rail.
-    for (const row of out.slice(2)) expect(row.startsWith('┃')).toBe(true);
+    for (const row of out.slice(1)) expect(row.startsWith('┃')).toBe(true);
     fits(out, width);
   });
 
@@ -238,35 +238,39 @@ describe('a dialog', () => {
   it('draws the rule and the rail in orange, the title bold, and the key bold in orange', () => {
     const out = rows(Dialog, props, 40, true);
     const rail = `${fgCode(ORANGE, true)}┃\x1b[39m`;
-    expect(out[1]).toBe(`${fgCode(ORANGE, true)}${'━'.repeat(40)}\x1b[39m`);
-    expect(out[2]).toBe(`${rail} \x1b[1mRun this command?\x1b[22m`);
+    expect(out[0]).toBe(`${fgCode(ORANGE, true)}${'━'.repeat(40)}\x1b[39m`);
+    expect(out[1]).toBe(`${rail} \x1b[1mRun this command?\x1b[22m`);
     expect(out.find((row) => row.includes('Run it once'))).toBe(`${rail} \x1b[1m${fgCode(ORANGE, true)}y\x1b[39m\x1b[22m  Run it once`);
   });
 
   it('is the text alone, with no choices, for a question the backend did not structure', () => {
-    expect(rows(Dialog, { title: 'Question', body: ['Which colour?', '', '  1. Red'] }, 40)).toEqual(['', '━'.repeat(40), '┃ Question', '┃   Which colour?', '┃', '┃     1. Red']);
+    expect(rows(Dialog, { title: 'Question', body: ['Which colour?', '', '  1. Red'] }, 40)).toEqual(['━'.repeat(40), '┃ Question', '┃   Which colour?', '┃', '┃     1. Red']);
   });
 });
 
 describe('the header', () => {
   const props = { version: '0.1.1', workspace: 'C:\\work\\app', tip: { gesture: '/notes', detail: 'shows what TMT knows about this project and what is left' } };
 
-  it.each(WIDTHS)('is TMT and its version, the workspace and the tip on a thin rail, between blank rows (%i columns)', (width) => {
+  it.each(WIDTHS)('is TMT and its version, the workspace and the tip on a thin rail, with no blank row around it (%i columns)', (width) => {
     const out = rows(Header, props, width);
-    expect(out[0]).toBe('');
-    expect(out[1]).toBe('│ TMT 0.1.1');
-    expect(out[2]).toBe('│ workspace  C:\\work\\app');
-    expect(out[3]!.startsWith('│ tip  /notes  shows what TMT knows')).toBe(true);
-    expect(out.at(-1)).toBe('');
-    for (const row of out.slice(1, -1)) expect(row.startsWith('│ ')).toBe(true);
+    expect(out[0]).toBe('│ TMT 0.1.1');
+    expect(out[1]).toBe('│ workspace  C:\\work\\app');
+    expect(out[2]!.startsWith('│ tip  /notes  shows what TMT knows')).toBe(true);
+    for (const row of out) expect(row.startsWith('│ ')).toBe(true);
     fits(out, width);
+  });
+
+  it('is the one row in a micro or short-wide window', () => {
+    expect(rows(Header, { ...props, tier: 'micro' }, 40)).toEqual(['│ TMT 0.1.1']);
+    expect(rows(Header, { ...props, tier: 'short-wide' }, 200)).toEqual(['│ TMT 0.1.1']);
+    expect(rows(Header, { ...props, tier: 'tall-narrow' }, 50).length).toBeGreaterThan(2);
   });
 
   it('is dim but for the name, which is bold green, and says nothing it was not told', () => {
     const out = rows(Header, props, 120, true);
     const rail = '\x1b[2m│\x1b[22m';
-    expect(out[1]).toBe(`${rail} \x1b[1m${fgCode(GREEN, true)}TMT\x1b[39m\x1b[22m \x1b[2m0.1.1\x1b[22m`);
-    expect(out[2]).toBe(`${rail} \x1b[2mworkspace  C:\\work\\app\x1b[22m`);
-    expect(rows(Header, {}, 80)).toEqual(['', '│ TMT', '']);
+    expect(out[0]).toBe(`${rail} \x1b[1m${fgCode(GREEN, true)}TMT\x1b[39m\x1b[22m \x1b[2m0.1.1\x1b[22m`);
+    expect(out[1]).toBe(`${rail} \x1b[2mworkspace  C:\\work\\app\x1b[22m`);
+    expect(rows(Header, {}, 80)).toEqual(['│ TMT']);
   });
 });

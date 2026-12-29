@@ -48,11 +48,13 @@ describe('a whole session', () => {
     const hello = run.sent('hello')[0]!;
     expect(hello).toMatchObject({ v: 1, type: 'hello', columns: 100, rows: 30 });
     expect(run.received()[0]).toEqual({ argv: ['--backend-stdio', expect.stringMatching(/script\.json$/), expect.stringMatching(/received\.jsonl$/)] });
-    // The header is three dim rows, and the footer under the box has the hint and the caption.
+    // The header is three dim rows; the footer under the box has the hint, and the caption is the side
+    // column's (100x30 is a standard window).
     expect(run.shows('TMT 0.1.1')).toBe(true);
     expect(run.shows('workspace  C:\\work')).toBe(true);
     expect(run.shows('tip  /notes  shows what TMT knows')).toBe(true);
-    expect(run.rows().some((row) => row.startsWith(' Enter to send') && row.endsWith('09:30:00 · Prov · Model'))).toBe(true);
+    expect(run.view().at(-1)).toBe('  Enter to send');
+    expect(run.side().at(-1)).toBe('09:30:00 · Prov · Model');
 
     await run.enter('write the notes');
     await run.showing('Done — wrote notes.txt ✓');
@@ -61,9 +63,10 @@ describe('a whole session', () => {
     expect(run.term.scrollback().some((row) => row.includes('Done — wrote'))).toBe(false);
     expect(run.shows('║ write the notes')).toBe(true);
     // The status row says what is happening, with the turn's clock and tokens: the model has written the reply.
-    expect(run.term.viewport().some((row) => /^┃ Writing the reply… \(\d+s · ↓ 84 tokens · esc to interrupt\)$/.test(row))).toBe(true);
-    // The counts are in the footer during a turn, and the caption is gone.
-    expect(run.term.viewport().some((row) => row.startsWith(' esc/ctrl-c to interrupt · enter queues the next task') && row.includes('+2 lines, -0 lines, ~12k context, 168 out'))).toBe(true);
+    expect(run.view().some((row) => /^┃ Writing the reply… \(\d+s · ↓ 84 tokens · esc to interrupt\)$/.test(row))).toBe(true);
+    // The counts are in the side column during a turn, the footer has the hints, and the caption is gone.
+    expect(run.view().at(-1)).toBe('  esc/ctrl-c to interrupt · enter queues the next task');
+    expect(run.side().at(-1)).toBe('+2 -0  ~12k ctx  168 out');
     expect(run.shows('Prov')).toBe(false);
     // The record: a note of progress, the file as a block (no tool call started, so it is named by its kind) with
     // its result and what was measured, and a success row.
@@ -80,9 +83,9 @@ describe('a whole session', () => {
     await run.until(() => run.shows('Review the notes') && run.count('Done — wrote notes.txt ✓') === 1, 'the answer, once');
     const answer = run.rows().findIndex((row) => row.includes('Done — wrote notes.txt ✓'));
     expect(run.rows()[answer]).toBe('┃ Done — wrote notes.txt ✓');
-    expect(run.rows()[answer - 1]).toBe('');
-    expect(run.rows()[answer + 1]).toBe('');
-    expect(run.term.viewport().some((row) => row.startsWith('▌ Review the notes'))).toBe(true);
+    // No blank row of its own: the heavy rail sets it off from the success row before it.
+    expect(run.rows()[answer - 1]).toBe('✓ All good');
+    expect(run.view().some((row) => row.startsWith('▌ Review the notes'))).toBe(true);
     expect(run.shows('esc/ctrl-c to interrupt')).toBe(false);
 
     await run.enter('/plan');
@@ -91,7 +94,7 @@ describe('a whole session', () => {
     expect(run.shows('  Steps  3')).toBe(true);
     expect(run.shows('  There is no plan for this task.')).toBe(true);
 
-    await run.until(() => run.term.viewport().some(isField), 'the box');
+    await run.until(() => run.view().some(isField), 'the box');
     run.term.type('\x03');
     await run.receiving('quit');
     expect(await run.finished()).toBe(0);
@@ -184,9 +187,11 @@ describe('a whole session', () => {
       QUIT,
     ]);
     await run.showing('Reading b.py');
-    // Idle, the plan is not drawn; the agent that works is a row of the frame, not of the record.
+    // Idle, the plan is not drawn; the agent that works is in the frame (the side column of this standard
+    // window, its name over what it does), not in the record.
     expect(run.shows('Write the notes')).toBe(false);
-    expect(run.term.viewport().filter((row) => row.includes('⎇ 1 worker  running  Reading b.py'))).toHaveLength(1);
+    expect(run.side().filter((row) => row === '⎇ 1 worker  running')).toHaveLength(1);
+    expect(run.side()[run.side().indexOf('⎇ 1 worker  running') + 1]).toBe('  Reading b.py');
     expect(run.shows('Reading a.py')).toBe(false);
     // A review and a verification are a row each when they end, however often they are said again.
     expect(run.rows().filter((row) => row === '✓ Reviewed - no issues')).toHaveLength(1);
@@ -196,7 +201,7 @@ describe('a whole session', () => {
     run.term.resize(101, 30);
     await run.until(() => run.shows('completed'), 'the agent to stop');
     expect(run.rows().filter((row) => row === '⎇ 1 worker  completed  port the parser')).toHaveLength(1);
-    expect(run.term.viewport().some((row) => row.includes('running'))).toBe(false);
+    expect(run.view().some((row) => row.includes('running'))).toBe(false);
     run.term.type('\x03');
     expect(await run.finished()).toBe(0);
   });
@@ -216,7 +221,7 @@ describe('the live look: the status row, the plan and the footer', () => {
     { type: 'status', state: 'idle', label: '', progress: null },
     { type: 'turn_end', task: 'go', answer: '', outcome: 'you stopped it with Ctrl-C', suggestion: '' },
   ];
-  const statusRow = (run: Run): string | undefined => run.term.viewport().find((row) => /^┃ \S.*…( \(.*\))?$/.test(row));
+  const statusRow = (run: Run): string | undefined => run.view().find((row) => /^┃ \S.*…( \(.*\))?$/.test(row));
 
   it('says what is happening on the backend\'s clock, with the counts in the footer, and the caption again after', async () => {
     const run = start([
@@ -238,25 +243,28 @@ describe('the live look: the status row, the plan and the footer', () => {
     expect(statusRow(run)).toMatch(/^┃ Thinking… \(\d+s · esc to interrupt\)$/);
     run.term.resize(101, 30);
     await run.showing('↓ 80 tokens');
-    const view = run.term.viewport();
+    const view = run.view();
     const row = statusRow(run)!;
     // The clock is the 30 s the backend said, not the 0 s here.
     expect(row).toMatch(/^┃ Thinking… \(3[01]s · ↓ 80 tokens · esc to interrupt\)$/);
-    // The status row is above the box; the footer under it holds the hints and the counts.
+    // The status row is above the box; the footer under it, the window's last row, holds the hints, and the
+    // side column the counts (101x30 is a standard window).
     const field = view.findIndex(isField);
     expect(view.indexOf(row)).toBeLessThan(field);
-    expect(view[field + 1]).toBe(' esc/ctrl-c to interrupt · enter queues the next task  +0 lines, -0 lines, ~16k context, ~326 out');
-    expect(view[view.length - 1]).toBe('');
+    expect(view[field + 1]).toBe('  esc/ctrl-c to interrupt · enter queues the next task');
+    expect(field + 1).toBe(view.length - 1);
+    expect(run.side().at(-1)).toBe('+0 -0  ~16k ctx  ~326 out');
     expect(run.shows('09:30:00')).toBe(false);
 
     run.term.type('\x03');
     await run.until(() => run.shows('next') && !run.shows('Thinking…'), 'the next prompt');
-    expect(run.rows().some((row) => row.startsWith(' Enter to send  +3 lines, -1 line, ~16k context, 326 out') && row.endsWith('09:30:00 · Prov · Model'))).toBe(true);
+    expect(run.view().at(-1)).toBe('  Enter to send');
+    expect(run.side().slice(-3)).toEqual(['session', '+3 -1  ~16k ctx  326 out', '09:30:00 · Prov · Model']);
     run.term.type('\x03');
     expect(await run.finished()).toBe(0);
   });
 
-  it('draws the plan as a checklist under the status row while the turn runs, never the Python column, and drops it when the turn ends', async () => {
+  it('draws the plan as a checklist in the side column while the turn runs, never the Python column, and drops it when the turn ends', async () => {
     const run = start([
       { on: { type: 'hello' }, send: [READY, SESSION, prompt('Describe your first task')] },
       { on: { type: 'submit', text: 'go' }, send: [
@@ -272,11 +280,11 @@ describe('the live look: the status row, the plan and the footer', () => {
     await run.showing('Describe your first task');
     await run.enter('go');
     await run.showing('○ Check the result');
-    const view = run.term.viewport();
-    const status = view.findIndex((row) => /^┃ Writing the reply…/.test(row));
-    // The checklist follows the status row: done, struck through in colour; in progress; waiting.
-    expect(view.slice(status + 1, status + 4)).toEqual(['│ ◉ Read README.md', '│ ◐ Add a Contents line', '│ ○ Check the result']);
-    expect(view[status + 4]).toBe('⎇ 1 worker  running  Reading x.py');
+    const view = run.view();
+    // 120x36 is a standard window: the checklist is in the side column (done, struck through in colour; in
+    // progress; waiting), then the agent at work and what it does, then the counts.
+    const side = run.side().filter(Boolean);
+    expect(side.slice(0, 7)).toEqual(['plan', '◉ Read README.md', '◐ Add a Contents line', '○ Check the result', 'agents', '⎇ 1 worker  running', '  Reading x.py']);
     // The column Python drew is never drawn, and the reply is a bullet and its text, not a box.
     expect(run.shows('CAPABILITIES')).toBe(false);
     expect(run.shows('PLAN 0/3')).toBe(false);
@@ -285,7 +293,7 @@ describe('the live look: the status row, the plan and the footer', () => {
     // One composer, no rule above or below the field, and nothing wider than the window.
     expect(view.filter(isField)).toHaveLength(1);
     expect(view.some((row) => /^ ?[─━]{10}/.test(row))).toBe(false);
-    expect(view.every((row) => displayWidth(row) <= 119)).toBe(true);
+    expect(run.term.viewport().every((row) => displayWidth(row) <= 120)).toBe(true);
     // A review that passed is a row of the record; the plan is not.
     expect(run.rows().filter((row) => row === '✓ Reviewed - no issues')).toHaveLength(1);
     expect(run.rows().filter((row) => row.includes('Read README.md') && !row.includes('◉'))).toEqual([]);
@@ -314,7 +322,7 @@ describe('the live look: the status row, the plan and the footer', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     await run.term.settle();
     // The line goes; the turn goes on.
-    expect(run.term.viewport().find(isField)!.trim()).toBe('▌');
+    expect(run.view().find(isField)!.trim()).toBe('▌');
     expect(run.sent('interrupt')).toEqual([]);
     run.term.type('\x1b');
     await run.receiving('interrupt');
@@ -359,7 +367,7 @@ describe('approvals and questions', () => {
     expect(run.shows('┃ a  Allow `rm` from now on')).toBe(true);
     expect(run.shows('┃ n  Refuse')).toBe(true);
     expect(run.shows('Type y, a or n and Enter')).toBe(false);
-    expect(run.term.viewport().some((row) => row === '▌ Press y, a or n then Enter')).toBe(true);
+    expect(run.view().some((row) => row === '▌ Press y, a or n then Enter')).toBe(true);
     // Each line is the answer to the open question: none is queued or submitted.
     await run.enter(' A ');
     await run.showing('rm notes2.txt');
@@ -435,7 +443,7 @@ describe('approvals and questions', () => {
     expect(run.shows('┃ 1  Red')).toBe(true);
     expect(run.shows('┃ 2  Blue')).toBe(true);
     expect(run.shows('Press 1 or 2 to choose')).toBe(false);
-    expect(run.term.viewport().find(isField)).toBe('▌ 1-2, Esc to skip');
+    expect(run.view().find(isField)).toBe('▌ 1-2, Esc to skip');
     // A key that was not offered, Enter and a paste do nothing: no answer, no notice, nothing in the box.
     run.term.type('9');
     run.term.type('\r');
@@ -443,7 +451,7 @@ describe('approvals and questions', () => {
     await run.term.settle(5);
     expect(run.sent('answer')).toEqual([]);
     expect(run.shows('is not one of')).toBe(false);
-    expect(run.term.viewport().find(isField)).toBe('▌ 1-2, Esc to skip');
+    expect(run.view().find(isField)).toBe('▌ 1-2, Esc to skip');
     // One key, no Enter.
     run.term.type('2');
     await run.showing('Which colour 2?');
@@ -650,7 +658,7 @@ describe('the Python screens', () => {
       calls += 1;
       if (calls === 1) return 0;
       await run.term.settle();
-      const entry = { rawMode: run.term.rawMode, box: run.term.viewport().some(isField), calls, heldBack: false };
+      const entry = { rawMode: run.term.rawMode, box: run.view().some(isField), calls, heldBack: false };
       // The backend has already sent its next prompt; it is held until we return.
       await new Promise((resolve) => setTimeout(resolve, 120));
       entry.heldBack = !run.shows('after the menu');
@@ -663,7 +671,7 @@ describe('the Python screens', () => {
     await run.receiving('reload');
     expect(seen).toEqual([{ rawMode: false, box: false, calls: 2, heldBack: true }]);
     expect(run.term.rawMode).toBe(true);
-    await run.until(() => run.term.viewport().some((row) => row.startsWith('▌ after the menu')), 'the prompt after the menu');
+    await run.until(() => run.view().some((row) => row.startsWith('▌ after the menu')), 'the prompt after the menu');
     expect(run.shows('║ /back')).toBe(true);
     run.term.type('\x03');
     await run.receiving('quit');
@@ -714,7 +722,8 @@ describe('committed rows wrap at a word boundary, at the content width', () => {
     return rows.slice(start, end + 1);
   };
 
-  it.each([[120, 100], [100, 99], [80, 79], [60, 59]])('wraps the task row and an event row at min(100, columns - 1): %i columns', async (columns, width) => {
+  // The transcript's width: the whole window, less the side column of a standard window (120x36 and 100x36).
+  it.each([[120, 90], [100, 70], [80, 80], [60, 60]])('wraps the task row and an event row at the transcript width: %i columns', async (columns, width) => {
     const message = 'Ran the whole test suite for the authentication module twice and nothing flaky slipped in';
     const long = 'a-very-long-directory-name/'.repeat(5) + 'file.ts';
     const run = start([
@@ -748,7 +757,7 @@ describe('committed rows wrap at a word boundary, at the content width', () => {
 
     // A word longer than the row is cut where the row ends, not dropped. It is the result of a block,
     // on its rail, and four rows of it are shown whole.
-    const path = block(run, '│ Edited file:', 'file.ts');
+    const path = block(run, '│ Edited file:', 'ile.ts');
     expect(widestRow(path)).toBeLessThanOrEqual(width);
     expect(path.map((row) => row.replace(/^│/, '').trim()).join('').replace(/\s/g, '')).toBe('Editedfile:' + long);
     run.term.type('\x03');
@@ -768,7 +777,7 @@ describe('committed rows wrap at a word boundary, at the content width', () => {
     await run.enter(TASK_TEXT);
     await run.showing('done');
     const task = block(run, '║ Please', ' in.');
-    expect(widestRow(task)).toBeLessThanOrEqual(100);
+    expect(widestRow(task)).toBeLessThanOrEqual(90);
     expect(wordsOf(task.map((row) => row.slice(1)))).toEqual(TASK_TEXT.split(' '));
     // The user's row has no background, out to the edge of the block: the terminal's own on every cell.
     const first = run.rows().findIndex((row) => row.startsWith('║ Please'));
@@ -793,14 +802,14 @@ describe('committed rows wrap at a word boundary, at the content width', () => {
     await run.showing('change29');
     const narrow = block(run, '! change0 ', 'change29');
     expect(narrow.length).toBeGreaterThan(2);
-    expect(widestRow(narrow)).toBeLessThanOrEqual(69);
+    expect(widestRow(narrow)).toBeLessThanOrEqual(70);
     expect(wordsOf(narrow)).toEqual(['!', ...notice.split(' ')]);
 
     run.term.resize(140, 30);
     await run.showing('second29');
     const wide = block(run, '! second0 ', 'second29');
-    // Wider than before, but never past 100 columns, however wide the window.
-    expect(widestRow(wide)).toBeLessThanOrEqual(100);
+    // Wider than before, but never under the side column of the standard window it is now (140 less 30).
+    expect(widestRow(wide)).toBeLessThanOrEqual(110);
     expect(wide.length).toBeLessThan(narrow.length);
     expect(wordsOf(wide)).toEqual(['!', ...notice.replace(/change/g, 'second').split(' ')]);
     run.term.type('\x03');
@@ -838,31 +847,31 @@ describe('an approval or a question in the box', () => {
     await run.showing('Press y, a or n then Enter');
     // The box row is short and whole: no ellipsis. The dialog is a heavy rule, a railed title, the question
     // indented and the choices; the backend's long sentence says what the choices say, and is not printed.
-    const box = run.term.viewport().find(isField)!;
+    const box = run.view().find(isField)!;
     expect(box).toBe('▌ Press y, a or n then Enter');
     expect(box).not.toContain('…');
     const rows = run.rows();
     const title = rows.findIndex((row) => row === '┃ Run this command?');
-    expect(rows[title - 1]).toMatch(/^━{79}$/);
+    expect(rows[title - 1]).toMatch(/^━{80}$/);
     expect(rows[title + 1]).toBe('┃   TMT wants to run a command that needs your approval.');
     expect(rows[title + 3]).toBe('┃       rm notes.txt');
     expect(rows.slice(title + 6, title + 9)).toEqual(['┃ y  Run it once', '┃ a  Allow `rm` in this project from now on', '┃ n  Refuse']);
     expect(run.shows(SENTENCE.slice(0, 30))).toBe(false);
     // The footer says what Esc does here.
-    expect(run.term.viewport().at(-2)).toBe(' esc refuses · ctrl-c interrupts');
+    expect(run.view().at(-1)).toBe('  esc refuses · ctrl-c interrupts');
 
     await run.enter('n');
     await run.showing('Which one 2?');
-    expect(run.term.viewport().find(isField)).toBe('▌ 1-3, Esc to skip');
+    expect(run.view().find(isField)).toBe('▌ 1-3, Esc to skip');
     run.term.type('2');
     await run.showing('Which one 3?');
-    expect(run.term.viewport().find(isField)).toBe('▌ 1, Esc to skip');
+    expect(run.view().find(isField)).toBe('▌ 1, Esc to skip');
     run.term.type('\x1b');
     await run.showing('Which one 4?');
-    expect(run.term.viewport().find(isField)).toBe('▌ y / n, Esc to skip');
+    expect(run.view().find(isField)).toBe('▌ y / n, Esc to skip');
     run.term.type('n');
     await run.until(() => run.count('rm notes.txt') === 2, 'the last approval');
-    expect(run.term.viewport().find(isField)).toBe('▌ Press y, a or n then Enter');
+    expect(run.view().find(isField)).toBe('▌ Press y, a or n then Enter');
     await run.enter('y');
     await run.showing('ok');
     expect(run.sent('approval_reply').map((message) => message.answer)).toEqual(['n', 'y']);
@@ -923,7 +932,7 @@ describe('an approval or a question in the box', () => {
     await run.enter('go');
     await run.showing('Permission needed');
     expect(run.rows().filter((row) => row === '┃   Type yes or no and Enter:')).toHaveLength(1);
-    expect(run.term.viewport().find(isField)).toBe('▌ Type yes or no and Enter:');
+    expect(run.view().find(isField)).toBe('▌ Type yes or no and Enter:');
     await run.enter('yes');
     await run.showing('Delete this file?');
     expect(run.shows('┃ y  Delete it')).toBe(true);
@@ -991,9 +1000,11 @@ describe('the answer is read as markdown', () => {
     await run.showing('Done.');
     const rows = run.rows();
     expect(run.shows('**notes.txt**')).toBe(false);
-    // The answer is its body on a heavy rail; the heading is its first row.
+    // The answer is its body on a heavy rail; the heading is its first row. It is laid out for the
+    // transcript, the 70 columns this standard window leaves beside the side column.
     expect(rows).toContain('┃ Summary');
-    expect(rows).toContain('┃ I wrote notes.txt and briefly changed README.md, see the docs (https://example.com/docs).');
+    expect(rows).toContain('┃ I wrote notes.txt and briefly changed README.md, see the docs');
+    expect(rows[rows.indexOf('┃ I wrote notes.txt and briefly changed README.md, see the docs') + 1]).toBe('┃ (https://example.com/docs).');
     const item = rows.findIndex((row) => row.startsWith('┃ - notes.txt is new (12 lines)'));
     expect(item).toBeGreaterThanOrEqual(0);
     // The item keeps its marker, and wraps under its text.
@@ -1018,7 +1029,8 @@ describe('the answer is read as markdown', () => {
     const rail = theme.success('┃');
     expect(await showsPainted(run.term, `${rail} ` + theme.bold(theme.underline('Summary')))).toBe(true);
     expect(await showsPainted(run.term,
-      `${rail} I wrote ${theme.bold('notes.txt')} and ${theme.italic('briefly')} changed ${theme.ref('README.md')}, see ${theme.ref(theme.underline('the docs'))} ${theme.dim('(https://example.com/docs)')}.`)).toBe(true);
+      `${rail} I wrote ${theme.bold('notes.txt')} and ${theme.italic('briefly')} changed ${theme.ref('README.md')}, see ${theme.ref(theme.underline('the docs'))}`)).toBe(true);
+    expect(await showsPainted(run.term, `${rail} ${theme.dim('(https://example.com/docs)')}.`)).toBe(true);
     expect(await showsPainted(run.term, `${rail} ` + theme.dim('┇') + ' ' + theme.italic('a quote'))).toBe(true);
     expect(await showsPainted(run.term, `${rail}   ` + theme.dim('ts'))).toBe(true);
     expect(run.rows()).toContain('┃   const raw = **not bold**;');
@@ -1111,10 +1123,10 @@ describe('rows the backend rendered itself', () => {
     await run.enter('more');
     await run.showing('Tip');
     expect(run.rows().filter((row) => row.startsWith('  logo row'))).toHaveLength(6);
-    expect(run.term.viewport().some(isField)).toBe(true);
-    // The box is still on the last rows, with the footer under it.
-    const view = run.term.viewport();
-    expect(view.findIndex(isField)).toBe(view.length - 3);
+    expect(run.view().some(isField)).toBe(true);
+    // The box is still on the last rows, with the footer under it on the window's last row.
+    const view = run.view();
+    expect(view.findIndex(isField)).toBe(view.length - 2);
     run.term.type('\x03');
     expect(await run.finished()).toBe(0);
   });

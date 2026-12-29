@@ -1,5 +1,5 @@
 // A question the turn waits on, in the record above the box: a heavy orange
-// rule, then a heavy orange rail down the bold title, the backend's text
+// rule (it needs no blank row above it), then a heavy orange rail down the bold title, the backend's text
 // indented two columns and the keys that answer it, the key in orange.
 
 import { wrapLine } from '../../wrap.js';
@@ -17,7 +17,7 @@ export interface DialogProps extends BlockProps {
 
 export function dialogRows({ theme, width, title, body = [], options = [] }: DialogProps): string[] {
   const rail = theme.needsYou(RAIL.heavy);
-  const rows = ['', theme.needsYou('━'.repeat(width)), railed(rail, theme.bold(title))];
+  const rows = [theme.needsYou('━'.repeat(width)), railed(rail, theme.bold(title))];
   for (const line of body) rows.push(...(line.trim() === '' ? [railed(rail, '')] : wrapLine(line, Math.max(1, width - 4)).map((row) => railed(rail, '  ' + row))));
   if (options.length > 0) {
     rows.push(railed(rail, ''));

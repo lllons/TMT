@@ -427,6 +427,24 @@ def refresh_settings():
     refresh = getattr(agent_config, "refresh_mouse", None)
     if callable(refresh):
         refresh()
+    agent_config.refresh_theme()
+
+
+def slash_commands():
+    """The slash commands the Python UI's popup offers, in its order and words.
+
+    The popup draws `agent_commands.completions` for a line that is just `/`,
+    so that is the one source here too: a command added there reaches the
+    TypeScript front end without anybody editing a second list. Never raises --
+    an empty list only costs the front end its popup.
+    """
+    try:
+        import agent_commands
+        return [{"name": str(name), "description": str(summary)}
+                for name, summary in agent_commands.completions(
+                    agent_commands.PREFIX)]
+    except Exception:
+        return []
 
 
 def settings():
@@ -455,7 +473,9 @@ def settings():
             "effort": str(agent_config.EFFORT),
             "provider": provider_id, "provider_label": str(provider),
             "model": model_id, "model_label": str(model),
-            "configured": configured, "version": _version()}
+            "configured": configured, "version": _version(),
+            "theme": str(getattr(agent_config, "THEME", "tmt") or "tmt"),
+            "commands": slash_commands()}
 
 
 # --- rendered rows -----------------------------------------------------------

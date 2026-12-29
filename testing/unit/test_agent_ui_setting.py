@@ -469,7 +469,7 @@ def test_the_ui_row_says_it_takes_effect_next_start_on_an_80_column_terminal():
     for value in ("python", "typescript"):
         with Ui(value):
             for columns in (80, 100, 120):
-                row = _row("Takes effect", columns)
+                row = _row("next start. Py", columns)
                 assert "next start" in row, (columns, row)
                 assert row.rstrip().endswith(value.upper()), (columns, row)
 
@@ -480,12 +480,12 @@ def test_the_rows_read_in_words_and_follow_the_file():
     with Ui(None), Mouse(None):
         assert agent_menu.ui_text() == "PYTHON"
         assert agent_menu.mouse_text() == "OFF"
-        assert _row("Takes effect").rstrip().endswith("PYTHON")
+        assert _row("next start. Py").rstrip().endswith("PYTHON")
         assert _row("Click To Place Caret").rstrip().endswith("OFF")
     with Ui("typescript"), Mouse("on"):
         assert agent_menu.ui_text() == "TYPESCRIPT"
         assert agent_menu.mouse_text() == "ON"
-        assert _row("Takes effect").rstrip().endswith("TYPESCRIPT")
+        assert _row("next start. Py").rstrip().endswith("TYPESCRIPT")
         assert _row("Click To Place Caret").rstrip().endswith("ON")
 
 
@@ -493,10 +493,13 @@ def test_each_row_changes_in_exactly_one_line_when_its_setting_changes():
     with Ui("python") as box:
         before = _rows()
         box.write("typescript\n")
-        after = _rows()
+        # Moving UI to TypeScript also reveals the Theme row under it
+        # (test_agent_theme_setting owns that); the UI row itself must still be
+        # the only one that changed.
+        after = [row for row in _rows() if "Theme" not in row]
     differing = [pair for pair in zip(before, after) if pair[0] != pair[1]]
     assert len(differing) == 1, differing
-    assert "Takes effect" in differing[0][0], differing[0]
+    assert "next start. Py" in differing[0][0], differing[0]
     with Mouse("off") as box:
         before = _rows()
         box.write("on\n")
@@ -542,8 +545,12 @@ def test_every_settings_row_fits_the_terminal_it_was_drawn_for():
 
 
 def _drive(entry, presses=1):
-    """Press Enter `presses` times on one Settings row through the real screen."""
-    ids = [item[0] for item in agent_menu.SETTINGS_ITEMS]
+    """Press Enter `presses` times on one Settings row through the real screen.
+
+    The rows as they are drawn NOW (`settings_items`), because the Theme row
+    sits between UI and Click To Place Caret while TypeScript is saved.
+    """
+    ids = [item[0] for item in agent_menu.settings_items()]
     stream = io.StringIO()
     region = Frames()
     keys = Keys(*(["down"] * ids.index(entry) + ["enter"] * presses + ["esc"]))
@@ -578,8 +585,8 @@ def test_selecting_either_row_does_not_open_a_screen():
         assert region.frames
         for frame in region.frames:
             text = "\n".join(agent_ui.strip_ansi(row) for row in frame)
-            assert "Settings" in text and "Takes effect" in text, text
-        assert any("Takes effect" in row and row.rstrip().endswith("TYPESCRIPT")
+            assert "Settings" in text and "next start. Py" in text, text
+        assert any("next start. Py" in row and row.rstrip().endswith("TYPESCRIPT")
                    for row in (agent_ui.strip_ansi(text) for text in region.frames[-1]))
         region = _drive("mouse")
         for frame in region.frames:

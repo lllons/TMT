@@ -40,7 +40,7 @@ describe('a tool call', () => {
     await begun(run);
     await run.showing('Running npm test…');
     // Running: in the frame, not in the record, and the status row names it.
-    const view = run.term.viewport();
+    const view = run.view();
     expect(view.some((row) => row === '│ Bash npm test')).toBe(true);
     expect(run.term.scrollback().some((row) => row.includes('│ Bash'))).toBe(false);
     expect(view.some((row) => /^┃ Running npm test… \(\d+s · esc to interrupt\)$/.test(row))).toBe(true);
@@ -51,8 +51,8 @@ describe('a tool call', () => {
     // Ended: the block, once, and the live row and the "running" are gone.
     expect(block(run, '│ Bash npm test', 3)).toEqual(['│ Bash npm test', '│ Ran npm test: 14 passed', '│ exit 0']);
     expect(run.rows().filter((row) => row.includes('Bash npm test'))).toHaveLength(1);
-    expect(run.term.viewport().some((row) => row.includes('Running npm test'))).toBe(false);
-    await run.until(() => run.term.viewport().some((row) => /^┃ Thinking…/.test(row)), 'the status row back to thinking');
+    expect(run.view().some((row) => row.includes('Running npm test'))).toBe(false);
+    await run.until(() => run.view().some((row) => /^┃ Thinking…/.test(row)), 'the status row back to thinking');
     run.term.type('\x03');
     await run.showing('next');
     run.term.type('\x03');
@@ -67,7 +67,7 @@ describe('a tool call', () => {
       { on: { type: 'resize' }, send: [{ type: 'tool_end', id: 3, action: 'grep', status: 'done' }, event('file_read', 'Searched for TODO', { files: 4 }), { type: 'tool_start', id: 4, action: 'future_thing', label: 'Future Thing', target: 'x' }] },
       { on: { type: 'resize' }, send: [{ type: 'tool_end', id: 4, action: 'future_thing', status: 'done' }, event('tool', 'It did a thing'), ...END] },
     ]);
-    const status = () => run.term.viewport().find((row) => /^┃ .*…/.test(row))?.replace(/^\S /, '').replace(/ \(.*$/, '');
+    const status = () => run.view().find((row) => /^┃ .*…/.test(row))?.replace(/^\S /, '').replace(/ \(.*$/, '');
     await begun(run);
     await run.showing('Reading parser.py…');
     expect(status()).toBe('Reading parser.py…');
@@ -195,7 +195,7 @@ describe('a tool call', () => {
     const header = run.rows().find((row) => row.startsWith('│ Bash npm run build && npm test'))!;
     expect(header).toBeDefined();
     expect(header.endsWith('…')).toBe(true);
-    expect(header.length).toBe(59);
+    expect(header.length).toBe(60);
     run.term.type('\x03');
     expect(await run.finished()).toBe(0);
   });
@@ -209,7 +209,7 @@ describe('a tool call', () => {
       { on: { type: 'approval_reply', id: 1, answer: 'y' }, send: [{ type: 'delta', text: 'working on it' }] },
       { on: { type: 'resize' }, send: END },
     ]);
-    const status = () => run.term.viewport().find((row) => /^┃ .*…/.test(row));
+    const status = () => run.view().find((row) => /^┃ .*…/.test(row));
     await begun(run);
     await run.showing('May I?');
     expect(status()).toMatch(/^┃ Waiting for your approval… \(\d+s\)$/);
@@ -231,7 +231,7 @@ describe('a tool call', () => {
       { on: { type: 'submit', text: '/note' }, send: [TASK('/note'), { type: 'status', state: 'working', label: '', progress: null }] },
       { on: { type: 'resize' }, send: [{ type: 'status', state: 'idle' }, prompt('last')] },
     ]);
-    const status = () => run.term.viewport().find((row) => /^┃ .*…/.test(row))?.replace(/^\S /, '').replace(/ \(.*$/, '');
+    const status = () => run.view().find((row) => /^┃ .*…/.test(row))?.replace(/^\S /, '').replace(/ \(.*$/, '');
     await begun(run);
     await run.showing('Reviewing the changes…');
     run.term.resize(100, 30);

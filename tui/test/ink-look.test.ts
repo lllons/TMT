@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { displayWidth } from '../src/input/width.js';
 import { createInkSessionScreen, type InkSessionScreen } from '../src/ink/screen.js';
 import { fgCode, gradientAt, gradientPhase, LIME } from '../src/theme.js';
-import { FakeTerminal, forbiddenIn, isField } from './harness.js';
+import { FakeTerminal, forbiddenIn, isField, leftColumn } from './harness.js';
 
 let screens: InkSessionScreen[] = [];
 afterEach(() => {
@@ -31,8 +31,9 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const writes = (term: FakeTerminal): number => (term.raw.match(/\x1b\[\?2026h/g) ?? []).length;
 
 describe('the status row against the clock', () => {
-  it('counts the seconds from the turn\'s start, above the box, and is followed by the plan and the footer', async () => {
+  it('counts the seconds from the turn\'s start, above the box and the footer, the plan in the side column', async () => {
     let now = 10_750;
+    // A standard window: the plan is in the side column, beside the status row and the box.
     const term = new FakeTerminal(100, 30);
     const screen = open(term, { clock: () => now });
     screen.setBusy(true);
@@ -40,12 +41,13 @@ describe('the status row against the clock', () => {
     screen.setLive({ ...LIVE, calls: [] });
     await term.settle();
     const view = term.viewport();
-    const at = view.findIndex((row) => row.startsWith('┃ Running npm test…'));
-    expect(view[at]).toBe('┃ Running npm test… (6s · ↓ 48 tokens · esc to interrupt)');
-    expect(view.slice(at + 1, at + 4)).toEqual(['│ ◉ Read cli.py', '│ ◐ Add the flag', '│ ○ Run the tests']);
-    expect(view[at + 4]!.trim()).toBe('▌');
-    expect(view[at + 5]).toBe(' esc/ctrl-c to interrupt · enter queues the next task');
-    expect(view[view.length - 1]).toBe('');
+    const left = view.map(leftColumn);
+    const at = left.findIndex((row) => row.startsWith('┃ Running npm test…'));
+    expect(left[at]).toBe('┃ Running npm test… (6s · ↓ 48 tokens · esc to interrupt)');
+    expect(left[at + 1]!.trim()).toBe('▌');
+    expect(left[at + 2]).toBe('  esc/ctrl-c to interrupt · enter queues the next task');
+    expect(at + 2).toBe(view.length - 1);
+    expect(view.slice(-4).map((row) => row.slice(70))).toEqual(['╎ plan', '╎ ◉ Read cli.py', '╎ ◐ Add the flag', '╎ ○ Run the tests']);
     now = 14_750;
     await pause(250);
     await term.settle();
@@ -154,14 +156,15 @@ describe('the plan and the running call', () => {
     screen.setProgress({ ...WORKING, since: 9000 });
     screen.setLive(LIVE);
     await term.settle();
-    const call = () => term.viewport().findIndex((row) => row === '│ Bash npm test');
-    expect(term.viewport()[call()]).toBe('│ Bash npm test');
-    expect(term.viewport()[call() + 1]).toMatch(/^┃ Running npm test…/);
+    const view = () => term.viewport().map(leftColumn);
+    const call = () => view().findIndex((row) => row === '│ Bash npm test');
+    expect(view()[call()]).toBe('│ Bash npm test');
+    expect(view()[call() + 1]).toMatch(/^┃ Running npm test…/);
     // The old bullet blinked every 600 ms; the rail does not.
     now = 10_600;
     await pause(250);
     await term.settle();
-    expect(term.viewport()[call()]).toBe('│ Bash npm test');
+    expect(view()[call()]).toBe('│ Bash npm test');
   });
 
   it('strips every escape from what the model and the backend named, so a plan or a command cannot move the cursor', async () => {
@@ -178,9 +181,11 @@ describe('the plan and the running call', () => {
     await term.settle();
     expect(forbiddenIn(term.raw)).toEqual([]);
     expect(term.raw).not.toMatch(/\x1b\[2J|\x1b\]0;/);
-    expect(term.viewport().some((row) => row === '│ Bash echo hi')).toBe(true);
+    expect(term.viewport().some((row) => leftColumn(row) === '│ Bash echo hi')).toBe(true);
     expect(term.viewport().some((row) => row.endsWith('○ step one'))).toBe(true);
-    expect(term.viewport().some((row) => row.endsWith('⎇ 1 worker  running  xy') || row.includes('running  x'))).toBe(true);
+    // The agent is in the side column of this standard window, its name over what it does.
+    expect(term.viewport().some((row) => row.endsWith('╎ ⎇ 1 worker  running'))).toBe(true);
+    expect(term.viewport().some((row) => row.endsWith('╎   xy'))).toBe(true);
   });
 });
 
@@ -241,12 +246,12 @@ describe('the footer', () => {
     screen.setMeter({ tokens_in: 14500, tokens_out: 48, lines_added: 3, lines_removed: 1 });
     await term.settle();
     const view = term.viewport();
-    const footer = view[view.length - 2]!;
-    expect(footer.startsWith(' Enter to send  +3 lines, -1 line, ~14k context, ~48 out  ')).toBe(true);
+    // The window's last row.
+    const footer = view[view.length - 1]!;
+    expect(footer.startsWith('  Enter to send  +3 lines, -1 line, ~14k context, ~48 out  ')).toBe(true);
     expect(footer.endsWith('  09:30:00 · Prov · Model')).toBe(true);
-    // As wide as the box: the window less its spare column.
-    expect(footer).toHaveLength(99);
-    expect(view[view.length - 1]).toBe('');
+    // As wide as the window: the caption ends on its last column.
+    expect(footer).toHaveLength(100);
   });
 
   it('says how to stop a turn, that Enter queues, and how many lines wait, in the footer and not the box', async () => {
@@ -257,13 +262,13 @@ describe('the footer', () => {
     screen.setBusy(true);
     await term.settle();
     const view = () => term.viewport();
-    expect(view()[view().length - 2]).toBe(' esc/ctrl-c to interrupt · enter queues the next task');
+    expect(view()[view().length - 1]).toBe('  esc/ctrl-c to interrupt · enter queues the next task');
     expect(view().find(isField)!.trim()).toBe('▌');
     term.type('run the tests');
     term.type('\r');
     await term.settle();
     expect(screen.queued()).toEqual(['run the tests']);
-    expect(view()[view().length - 2]).toBe(' esc/ctrl-c to interrupt · enter queues the next task · 1 queued');
+    expect(view()[view().length - 1]).toBe('  esc/ctrl-c to interrupt · enter queues the next task · 1 queued');
     // The queued line is not listed anywhere, and the box is empty again.
     expect(view().some((row) => row.includes('run the tests'))).toBe(false);
     expect(view().find(isField)!.trim()).toBe('▌');
@@ -277,13 +282,13 @@ describe('the footer', () => {
     screen.setBusy(true);
     const answer = screen.ask({ hint: 'Press y or n then Enter', footer: 'esc refuses · ctrl-c interrupts' });
     await term.settle();
-    expect(term.viewport()[term.viewport().length - 2]).toBe(' esc refuses · ctrl-c interrupts');
+    expect(term.viewport()[term.viewport().length - 1]).toBe('  esc refuses · ctrl-c interrupts');
     expect(term.viewport().find(isField)).toBe('▌ Press y or n then Enter');
     term.type('y');
     term.type('\r');
     expect(await answer).toBe('y');
     await term.settle();
-    expect(term.viewport()[term.viewport().length - 2]).toBe(' esc/ctrl-c to interrupt · enter queues the next task');
+    expect(term.viewport()[term.viewport().length - 1]).toBe('  esc/ctrl-c to interrupt · enter queues the next task');
   });
 
   it('is cut to the window, never wider', async () => {
@@ -293,7 +298,7 @@ describe('the footer', () => {
     screen.setProgress({ ...WORKING });
     screen.setLive(LIVE);
     await term.settle();
-    for (const row of term.viewport()) expect(displayWidth(row)).toBeLessThanOrEqual(29);
+    for (const row of term.viewport()) expect(displayWidth(row)).toBeLessThanOrEqual(30);
   });
 });
 

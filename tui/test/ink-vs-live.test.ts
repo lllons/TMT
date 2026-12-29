@@ -8,7 +8,9 @@
 // -- a footer is only a `setStatus` row on both. Its composer is the field
 // behind a bar, where the Python UI's box is a rule, the field and a rule. So
 // what the box drew is read in the Ink look before the two are compared (the
-// rules are not rows, the `>` is the bar), and blank rows are not compared:
+// rules are not rows, the `>` is the bar, the status row's one-column indent
+// is the Ink footer's two-column gutter, and the Ink screen's side column in a
+// standard or wide window is not read), and blank rows are not compared:
 // the two rules of a window made narrower are re-wrapped by the terminal into
 // rows of their own, which scroll the record up by as many blank ones. Where
 // the box sits on the foot is the shared scenarios' (test/live.test.ts runs on
@@ -17,17 +19,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createInkSessionScreen } from '../src/ink/screen.js';
 import { createSessionScreen, type SessionScreen } from '../src/live/session.js';
-import { FakeTerminal } from './harness.js';
+import { FakeTerminal, leftColumn } from './harness.js';
 
 type Step = ((screen: SessionScreen, term: FakeTerminal) => void | Promise<unknown>) & { cursorMayDiffer?: boolean };
 
+/** The status row both screens draw for `setStatus`, as the Python UI indents it. */
+const PYTHON_STATUS = /^ status: /;
+
 /**
  * A step after which the hidden cursor may be on another row on the Ink screen:
- * while a bare one-key question is open the frame has no rows, and Ink ends
- * even an empty frame with a line break, so the cursor waits on a blank row
- * under the output rather than on the row right under it; and once the frame
- * is taken down (`suspend`) the cursor is left on the row it started on, which
- * is two rows lower for a composer that has no rules. Nothing else differs.
+ * the Ink frame is never ended with a line break, so the cursor waits on its
+ * last row, and while a bare line question is open that is the typed row,
+ * where the Python UI's cursor waits on the row under it (a frame held on the
+ * foot ends on the window's last row on both, and so does the cursor); and
+ * once the frame is taken down (`suspend`) the cursor is left on the row it
+ * started on, which is two rows lower for a composer that has no rules.
+ * Nothing else differs.
  */
 const cursorMayDiffer = (step: Step): Step => Object.assign(step, { cursorMayDiffer: true });
 
@@ -53,6 +60,8 @@ function dump(term: FakeTerminal, python: boolean): string[] {
     const line = buffer.getLine(y)!;
     let text = line.translateToString(true).trimEnd();
     if (python && /^ ─+$/.test(text)) continue;
+    if (!python) text = leftColumn(text).trimEnd();
+    if (python && PYTHON_STATUS.test(text)) text = ' ' + text;
     const blank = text === '' && !line.isWrapped;
     const field = python && /^ >( |$)/.test(text);
     const runs: string[] = [];
@@ -141,11 +150,11 @@ describe('the Ink screen holds what the hand-written one holds', () => {
       (screen) => { screen.setStatus('status: thinking'); screen.commit('header\n\n> a task'); },
       (_screen, term) => term.resize(60, 16),
       (_screen, term) => term.resize(120, 36),
-      (screen) => { void screen.ask({ bare: true }); },
-      (_screen, term) => term.type('typed at column 0'),
+      cursorMayDiffer((screen) => { void screen.ask({ bare: true }); }),
+      cursorMayDiffer((_screen, term) => term.type('typed at column 0')),
       (_screen, term) => term.type('\r'),
-      cursorMayDiffer((screen) => { void screen.ask({ bare: true, keys: ['y', 'n'] }); }),
-      cursorMayDiffer((screen) => screen.commit('a question above the cursor')),
+      (screen) => { void screen.ask({ bare: true, keys: ['y', 'n'] }); },
+      (screen) => screen.commit('a question above the cursor'),
       (_screen, term) => term.resize(80, 24),
       (_screen, term) => term.type('n'),
       lines(0, 3),
