@@ -5,6 +5,7 @@
 // results show three lines and a dim `… +N lines`.
 
 import { oneLine } from '../../format.js';
+import { fit, plain } from '../../input/width.js';
 import { wrapLine } from '../../wrap.js';
 import type { Theme } from '../../theme.js';
 import { callHeader, RAIL, railed } from '../live.js';
@@ -32,6 +33,30 @@ const number = (value: unknown): number | null => (typeof value === 'number' && 
 
 /** `3 lines`, `1 line`. */
 const counted = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** Rows of a command's output (its tail) and of an edit's diff (its head). */
+const OUTPUT_SHOWN = 8;
+const DIFF_SHOWN = 12;
+
+/** The command's output and the edit's lines, under the facts. */
+export function bodyRows(theme: Theme, detail: Record<string, unknown> | undefined, width: number): string[] {
+  const rows: string[] = [];
+  const output = typeof detail?.['output'] === 'string' ? detail['output'].trimEnd().split('\n') : [];
+  if (output.length > 0) {
+    if (output.length > OUTPUT_SHOWN) rows.push(theme.dim(`… ${output.length - OUTPUT_SHOWN} earlier lines`));
+    rows.push(...output.slice(-OUTPUT_SHOWN).map((line) => theme.dim(cut(line, width))));
+  }
+  const diff = typeof detail?.['diff'] === 'string' && detail['diff'] !== '' ? detail['diff'].split('\n') : [];
+  rows.push(...diff.slice(0, DIFF_SHOWN).map((line) => {
+    const paint = line.startsWith('+') ? theme.success : line.startsWith('-') ? theme.error : theme.dim;
+    return paint(cut(line, width));
+  }));
+  if (diff.length > DIFF_SHOWN) rows.push(theme.dim(`… +${diff.length - DIFF_SHOWN} lines`));
+  return rows;
+}
+
+// No escape from a program's output or a file may reach the terminal.
+const cut = (line: string, width: number): string => fit(plain(line), width);
 
 /** What was measured, as dim rows: the edit or read sentence, then a row of the plain facts. */
 export function factRows(theme: Theme, kind: string | undefined, detail: Record<string, unknown> | undefined): string[] {
@@ -74,7 +99,10 @@ export function toolCallRows(props: ToolCallProps): string[] {
 
   const inner = Math.max(1, width - 2);
   const lines: string[] = [];
-  const text = props.error !== undefined ? props.error : props.message;
+  // A result that only repeats the header ("Read File a.py") is not a second row.
+  const header = `${props.label} ${props.target}`.trim();
+  const said = props.message !== undefined && oneLine(props.message) === oneLine(header) ? undefined : props.message;
+  const text = props.error !== undefined ? props.error : said;
   if (text) {
     const wrapped = oneLine(text) === '' ? [] : text.split('\n').flatMap((line) => wrapLine(line.trimEnd(), inner));
     const shown = wrapped.length > SHOWN + 1 ? wrapped.slice(0, SHOWN) : wrapped;
@@ -82,7 +110,7 @@ export function toolCallRows(props: ToolCallProps): string[] {
     lines.push(...shown.map(style));
     if (shown.length < wrapped.length) lines.push(theme.dim(`… +${wrapped.length - shown.length} lines`));
   }
-  if (props.error === undefined) lines.push(...factRows(theme, props.kind, props.detail));
+  if (props.error === undefined) lines.push(...factRows(theme, props.kind, props.detail), ...bodyRows(theme, props.detail, inner));
   return ['', callHeader(rail, props.label, props.target, width, theme), ...lines.map((line) => railed(rail, line))];
 }
 
