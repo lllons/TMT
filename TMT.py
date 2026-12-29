@@ -20,6 +20,7 @@ if _INSTALL_DIR in sys.path:
     sys.path.remove(_INSTALL_DIR)
 sys.path.insert(0, _INSTALL_DIR)
 
+import os
 import agent_config
 import agent_history
 import agent_images
@@ -61,6 +62,7 @@ from agent_ui import (
     wrap_lines,
 )
 import agent_checkpoint
+import agent_git
 import agent_ui
 import agent_ci
 import agent_commands
@@ -2515,7 +2517,12 @@ def _session_loop(root, ci=None):
         # are not known until they have run. However the turn ended: a turn
         # stopped by Ctrl-C or by a stream failure has still changed files, and
         # those are the turns somebody most wants back.
-        checkpoints.commit()
+        saved = checkpoints.commit()
+        # Opt-in: a turn that finished its work is committed, its files only.
+        if saved and not turn_state.get("outcome") and os.environ.get("TMT_AUTOCOMMIT") == "1":
+            changed = agent_checkpoint.plan(saved, checkpoints.root).touches()
+            if changed and agent_git.commit_paths(changed, task, checkpoints.root or agent_config.ROOT_DIR):
+                console.print(f"[dim]Committed {len(changed)} file(s).[/dim]")
         session.record(task, answer, history, turn_state.get("outcome", ""))
         if ci is not None:
             # The turn is over and this is everything measured about it: the

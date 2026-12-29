@@ -164,6 +164,8 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
   // Submitted lines, oldest first; `back` counts up from the newest, 0 being the line being written.
   const history: { value: string; pastes: string[] }[] = [];
   let back = 0;
+  // Ctrl-Z showed what would be undone: the next one, with nothing between, does it.
+  let undoShown = false;
   let written = { value: '', pastes: [] as string[] };
   let completer: (word: string) => string[] = () => [];
   // Tabbing on: the matches, and the box as the last Tab left it.
@@ -306,6 +308,7 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
   }
 
   function handle(event: KeyEvent): void {
+    if (event.kind === 'text' || event.kind === 'paste') undoShown = false;
     switch (event.kind) {
       case 'text': {
         // A one-key question: the first offered key typed is the answer.
@@ -333,6 +336,13 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
         break;
     }
     const { key } = event;
+    const confirm = undoShown;
+    undoShown = false;
+    if (key === 'undo') {
+      if (busy || asking || editor.value) return;
+      undoShown = !confirm;
+      return emitSubmit(confirm ? '/undo confirm' : '/undo');
+    }
     if (key === 'enter') return submit();
     if (!asking && (key === 'up' || key === 'down')) return recall(key === 'up' ? 1 : -1);
     if (!asking && key === 'tab') return complete();

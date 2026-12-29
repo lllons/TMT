@@ -235,6 +235,27 @@ def _git(args, cwd, env=None, timeout=GIT_TIMEOUT, check=True, stdin=None):
     return result
 
 
+def commit_paths(paths, task, cwd):
+    """Commit these paths only, under the user's own identity. True if a commit was made.
+
+    For TMT_AUTOCOMMIT. A path git will not stage (ignored, or no repository)
+    is left out, and nothing already staged elsewhere goes in.
+    """
+    try:
+        for path in paths:
+            _git(["add", "-A", "--", path], cwd, check=False)
+        staged = _git(["diff", "--cached", "--name-only", "--relative", "-z", "--", *paths],
+                      cwd, check=False).stdout.split("\0")
+        staged = [path for path in staged if path]
+        if not staged:
+            return False
+        lines = str(task).strip().splitlines()
+        message = "TMT: " + (lines[0][:72] if lines else "a working step")
+        return _git(["commit", "-q", "-m", message, "--", *staged], cwd, check=False).returncode == 0
+    except GitError:
+        return False
+
+
 class TMTGitIdentity:
     """The dedicated identity TMT commits under.
 

@@ -7,6 +7,7 @@
 | `TMT_PROVIDER` | the provider saved in `.tmt_providers.json`, else `openrouter` |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3-ultra-550b-a55b:free`, or the model saved in `.tmt_model` |
 | `TMT_STREAM` | `1` |
+| `TMT_AUTOCOMMIT` | off. `1` commits each finished turn: the files it changed only (including any earlier uncommitted edits in them), under your git identity, message `TMT: <task>` |
 | effort | `medium`, from `.tmt_effort`; set with `/effort` |
 | reply format | `tags`, from `.tmt_protocol`; set in Settings ("Model Reply Format"). `json` is the other value. See [Reply format](reply-format.md) |
 | project context | on, from `.tmt_context`; set in Settings. See [Project context](project-context.md) |
