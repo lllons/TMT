@@ -207,6 +207,20 @@ def _guard_key(key):
                             kind="auth")
 
 
+# Seconds to wait before each new try of a rate-limited request.
+RATE_LIMIT_WAITS = (2, 8, 20)
+# A 429 that waiting cannot clear: the day's or the account's allowance is gone.
+_QUOTA_SPENT = re.compile(r"per[-_ ]day|insufficient_quota|billing", re.I)
+
+
+def _retry_after(response, wait):
+    """The wait the provider asked for, at most a minute, else `wait`."""
+    try:
+        return min(max(float(response.headers.get("retry-after")), 0), 60)
+    except (AttributeError, TypeError, ValueError):
+        return wait
+
+
 def _send(url, headers, payload, key, stream=False):
     """POST JSON through the shared session and return the response object."""
     _guard_route(url)
@@ -220,12 +234,16 @@ def _send(url, headers, payload, key, stream=False):
         # Asking anyway would fail the request outright rather than degrade to
         # a whole body, which iter_sse can still read.
         kwargs["stream"] = True
-    try:
-        response = session.post(url, **kwargs)
-    except ProviderError:
-        raise
-    except Exception as error:  # connection refused, DNS failure, timeout, TLS
-        raise ProviderError(redact(f"{type(error).__name__}: {error}", key), kind="network")
+    for wait in (*RATE_LIMIT_WAITS, None):
+        try:
+            response = session.post(url, **kwargs)
+        except ProviderError:
+            raise
+        except Exception as error:  # connection refused, DNS failure, timeout, TLS
+            raise ProviderError(redact(f"{type(error).__name__}: {error}", key), kind="network")
+        if wait is None or _status_of(response) != 429 or _QUOTA_SPENT.search(_text_of(response)):
+            break
+        time.sleep(_retry_after(response, wait))
     # Server-sent events are UTF-8 by definition, but requests falls back to
     # ISO-8859-1 for a text/* response that does not name a charset, and
     # text/event-stream usually does not. Left to guess it turns every
