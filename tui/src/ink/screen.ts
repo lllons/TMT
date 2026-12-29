@@ -115,6 +115,8 @@ export interface SessionScreen {
    * of them typed answers it at once (no Enter).
    */
   ask(options?: AskOptions): Promise<string | null>;
+  /** What Tab offers for the word before the caret (`/he`, `@src/a`): whole replacements for it. */
+  setCompleter(completer: (word: string) => string[]): void;
   /** Lines waiting for the turn to end, oldest first. */
   queued(): string[];
   /** Hand the terminal to someone else (a delegated Python screen), and take it back. */
@@ -159,6 +161,13 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
   const submitHandlers = new Set<(line: string) => void>();
   const interruptHandlers = new Set<(key: InterruptKey) => void>();
   const queue: { line: string; shown: string }[] = [];
+  // Submitted lines, oldest first; `back` counts up from the newest, 0 being the line being written.
+  const history: { value: string; pastes: string[] }[] = [];
+  let back = 0;
+  let written = { value: '', pastes: [] as string[] };
+  let completer: (word: string) => string[] = () => [];
+  // Tabbing on: the matches, and the box as the last Tab left it.
+  let cycle: { head: string; tail: string; matches: string[]; at: number; value: string } | null = null;
   const commits: string[] = [];
   let reply = '';
   let status = '';
@@ -234,9 +243,41 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     for (const handler of [...submitHandlers]) handler(line);
   }
 
+  /** Up (1) and down (-1) through what was submitted; the unsent line waits at the bottom. */
+  function recall(step: number): void {
+    const next = back + step;
+    if (next < 0 || next > history.length) return;
+    if (back === 0) written = { value: editor.value, pastes: editor.pastes };
+    back = next;
+    const entry = back === 0 ? written : history[history.length - back]!;
+    editor.value = entry.value;
+    editor.pastes = [...entry.pastes];
+    editor.cursor = entry.value.length;
+    if (entry.value) editor.placeholderVisible = false;
+  }
+
+  /** Tab: the first match for the word before the caret, then the next on each press. */
+  function complete(): void {
+    if (!cycle || cycle.value !== editor.value) {
+      const head = editor.value.slice(0, editor.cursor);
+      const word = /^\/\S*$|(?<=^|\s)@\S*$/.exec(head)?.[0];
+      const matches = word ? completer(word) : [];
+      if (!word || matches.length === 0) return;
+      cycle = { head: head.slice(0, -word.length), tail: editor.value.slice(editor.cursor), matches, at: -1, value: '' };
+    }
+    cycle.at = (cycle.at + 1) % cycle.matches.length;
+    const head = cycle.head + cycle.matches[cycle.at]!;
+    cycle.value = editor.value = head + cycle.tail;
+    editor.cursor = head.length;
+    // A directory, or the only match, is settled: the next Tab starts from what is there.
+    if (cycle.matches.length === 1) cycle = null;
+  }
+
   function submit(): void {
     const line = editor.expanded();
     const shown = editor.value;
+    if (!asking && line.trim()) history.push({ value: shown, pastes: [...editor.pastes] });
+    if (!asking) back = 0;
     editor.reset();
     // A one-key question has no use for Enter.
     // For an approval, Enter is the refusal it always was.
@@ -293,6 +334,8 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     }
     const { key } = event;
     if (key === 'enter') return submit();
+    if (!asking && (key === 'up' || key === 'down')) return recall(key === 'up' ? 1 : -1);
+    if (!asking && key === 'tab') return complete();
     if (key === 'escape' && asking) return closeAsk(null);
     // Esc stops a running turn, as the footer says, when there is no line for it to clear.
     if (key === 'escape' && busy && !editor.value) {
@@ -497,6 +540,9 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
         previous?.resolve(null);
         schedule();
       });
+    },
+    setCompleter(value) {
+      completer = value;
     },
     queued() {
       return queue.map((entry) => entry.line);

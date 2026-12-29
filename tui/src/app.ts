@@ -4,6 +4,8 @@
 // backend.
 
 import { spawn } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement, type ComponentType } from 'react';
 import { Backend, type BackendOptions } from './backend.js';
 import {
@@ -109,6 +111,8 @@ class App {
   private backend!: Backend;
   private readonly style: Style;
   private readonly theme: Theme;
+  private commands: string[] = [];
+  private workspace = '.';
   private readonly color: boolean;
   private resolve: (code: number) => void = () => {};
   // 'working' from a submit until the next prompt, a turn or a slash command alike.
@@ -227,8 +231,25 @@ class App {
     else this.options.stderr.write(lines.join('\n') + '\n');
   }
 
+  /** Tab in the box: a slash command, or a path under the workspace after `@`. */
+  private complete(word: string): string[] {
+    if (word.startsWith('/')) return this.commands.filter((name) => name.startsWith(word));
+    const path = word.slice(1);
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    const stem = path.slice(dir.length).toLowerCase();
+    try {
+      return readdirSync(join(this.workspace, dir), { withFileTypes: true })
+        .filter((entry) => entry.name.toLowerCase().startsWith(stem) && (stem.startsWith('.') || !entry.name.startsWith('.')))
+        .map((entry) => `@${dir}${entry.name}${entry.isDirectory() ? '/' : ''}`)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
   private handle(item: Item): void | Promise<void> {
     if (item.type === 'lost') return this.lost(item.reason);
+    if ((item.type === 'ready' || item.type === 'settings') && item.commands) this.commands = item.commands.map((command) => command.name);
     const screen = this.screen;
     if (!screen) {
       // Before `ready` there is nothing to draw on, and nothing else can come first.
@@ -398,6 +419,8 @@ class App {
     const { stdin, stdout } = this.options;
     const screen = createInkSessionScreen({ stdin, stdout, mouseCaret: ready.mouse === 'on', color: this.color, truecolor: this.theme.truecolor });
     this.screen = screen;
+    this.workspace = ready.workspace ?? '.';
+    screen.setCompleter((word) => this.complete(word));
     this.version = ready.version ?? '';
     // Starting counts as busy: a line typed before the first prompt waits for it.
     screen.setBusy(true);
