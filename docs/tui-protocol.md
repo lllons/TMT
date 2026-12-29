@@ -190,17 +190,21 @@ needs, and the terminal size as the backend took it.
 | `model`, `model_label` str | model id and its display name |
 | `configured` bool | a credential is set; when false a task's model call fails, so offer the (delegated) API key screen |
 | `version` str | TMT's version, `""` if unknown |
+| `theme` str | the saved look of the TypeScript UI (`.tmt_ui_theme`), `"tmt"` (default) or `"claude"`. Read once at launch: changing it in Settings takes effect on the next start, so a front end applies it from `ready` and does not switch live |
+| `commands` list | the slash commands the Python UI's popup offers for a line that is just `/`, in its order and wording: `{"name": "/config", "description": "the settings a request runs under"}`. The source is `agent_commands.completions`, so a command added there appears here |
 
 ```json
-{"v":1,"type":"ready","workspace":"C:\\work\\app","columns":120,"rows":40,"protocol":"tags","mouse":"off","effort":"high","provider":"openrouter","provider_label":"OpenRouter","model":"nvidia/nemotron-3-ultra-550b-a55b:free","model_label":"Nemotron 3 Ultra 550B","configured":true,"version":"0.1.1"}
+{"v":1,"type":"ready","workspace":"C:\\work\\app","columns":120,"rows":40,"protocol":"tags","mouse":"off","effort":"high","provider":"openrouter","provider_label":"OpenRouter","model":"nvidia/nemotron-3-ultra-550b-a55b:free","model_label":"Nemotron 3 Ultra 550B","configured":true,"version":"0.1.1","theme":"tmt","commands":[{"name":"/help","description":"the commands and keys"},{"name":"/context","description":"what the conversation looks like now"},{"name":"/config","description":"the settings a request runs under"}]}
 ```
+
+(`commands` is cut to three entries in the example; the real list is every command the popup offers.)
 
 ### `settings`
 The answer to `reload`: the same fields as `ready` minus `workspace`, `columns`,
 `rows`.
 
 ```json
-{"v":1,"type":"settings","protocol":"json","mouse":"on","effort":"low","provider":"openrouter","provider_label":"OpenRouter","model":"x/y","model_label":"Y","configured":true,"version":"0.1.1"}
+{"v":1,"type":"settings","protocol":"json","mouse":"on","effort":"low","provider":"openrouter","provider_label":"OpenRouter","model":"x/y","model_label":"Y","configured":true,"version":"0.1.1","theme":"claude","commands":[{"name":"/help","description":"the commands and keys"}]}
 ```
 
 ### `session`

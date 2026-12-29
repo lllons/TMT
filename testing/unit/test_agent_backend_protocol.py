@@ -340,8 +340,12 @@ def test_settings_carry_what_the_front_end_needs():
     finally:
         agent_config.MOUSE = saved
     assert set(values) == {"protocol", "mouse", "effort", "provider", "provider_label",
-                           "model", "model_label", "configured", "version"}, values
+                           "model", "model_label", "configured", "version",
+                           "theme", "commands"}, values
     assert values["mouse"] == "on" and isinstance(values["configured"], bool)
+    assert values["theme"] in agent_config.THEMES, values["theme"]
+    assert values["commands"] and all(
+        set(command) == {"name", "description"} for command in values["commands"])
     assert values["protocol"] in agent_config.PROTOCOLS
     json.dumps(values)
 

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
 import { runApp, type PreludeRunner } from '../src/app.js';
-import { FakeTerminal } from './harness.js';
+import { FakeTerminal, leftColumn } from './harness.js';
 
 export const FAKE = join(import.meta.dirname, 'fixtures', 'fake-backend.mjs');
 
@@ -72,6 +72,16 @@ export class Run {
 
   sent(type: string): Message[] {
     return this.received().filter((message) => message.type === type);
+  }
+
+  /** The window's rows, the side column of a standard or wide window left out. */
+  view(): string[] {
+    return this.term.viewport().map(leftColumn);
+  }
+
+  /** What the side column of a standard or wide window holds, row by row of the window ('' where it has nothing). */
+  side(): string[] {
+    return this.term.viewport().map((row) => row.match(/╎ ?(.*)$/)?.[1]?.trimEnd() ?? '');
   }
 
   /** Every row the terminal holds. */

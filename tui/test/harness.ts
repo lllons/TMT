@@ -140,6 +140,8 @@ export function rowsWhere(rows: string[], test: (row: string) => boolean): numbe
   return rows.flatMap((row, index) => (test(row) ? [index] : []));
 }
 
+/** A row of the Ink screen's frame without its side column (standard and wide windows): what is left of its `╎` rail. */
+export const leftColumn = (row: string): string => row.replace(/ *╎.*$/, '');
 /** A rule of the Python UI's box; the Ink screen's composer has none. */
 export const isRule = (row: string): boolean => /^ ─+$/.test(row);
 /** The field's first row: after the Python UI's `>`, or the Ink composer's bar (alone when the field is empty). */

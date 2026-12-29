@@ -813,6 +813,58 @@ def set_mouse(name):
     return name
 
 
+# --- the TypeScript UI's theme ----------------------------------------------
+#
+# Which look the TypeScript front end draws: "tmt", the signal-rail look and the
+# default, or "claude", a look that resembles Claude Code. One word in a
+# dotfile, read once at launch by the front end -- never switched live, so
+# Settings says "takes effect next start" -- and only the TypeScript front end
+# reads it; the Python UI has one look and ignores it. Stored beside `.tmt_ui`
+# and read the same forgiving way: a missing, empty, unknown or unreadable
+# value is "tmt" and never stops TMT starting.
+THEME_FILE = INSTALL_DIR / ".tmt_ui_theme"
+
+DEFAULT_THEME = "tmt"
+
+# The two values, in the order Settings cycles them.
+THEMES = ("tmt", "claude")
+
+# The live value, re-read by `refresh_theme`.
+THEME = DEFAULT_THEME
+
+
+def read_saved_theme():
+    """The theme stored on disk, or "tmt". Never raises."""
+    try:
+        stored = THEME_FILE.read_text(encoding="utf-8").strip().lower()
+    except (OSError, ValueError):
+        return DEFAULT_THEME
+    return stored if stored in THEMES else DEFAULT_THEME
+
+
+def refresh_theme():
+    """Re-read the stored setting. Called at startup, beside refresh_mouse."""
+    global THEME
+    THEME = read_saved_theme()
+    return THEME
+
+
+def set_theme(name):
+    """Persist the setting and make it live. Returns what was stored.
+
+    Raises ValueError for anything but "tmt" or "claude" and lets a failed write
+    raise, exactly as `set_ui` does and for the same reasons.
+    """
+    global THEME
+    name = str(name or "").strip().lower()
+    if name not in THEMES:
+        raise ValueError("Theme is one of %s; got %r."
+                         % (", ".join(THEMES), name))
+    THEME_FILE.write_text(name + "\n", encoding="utf-8")
+    THEME = name
+    return name
+
+
 # --- the tip cursor ---------------------------------------------------------
 #
 # Which tip the session header shows next. One integer, stored beside the

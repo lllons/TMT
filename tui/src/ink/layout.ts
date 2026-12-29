@@ -7,9 +7,11 @@
 // what makes two frames of an untouched box equal, and an equal frame is never
 // repainted.
 //
-// The rows of each region come from live.ts; `composeFrame` decides how many
-// rows each one gets, and `fieldRows` and `beside` are the input field and the
-// right-hand column (the Python UI's, still drawn when a caller sets one).
+// The rows of each region come from live.ts; `composeFrame` decides which
+// regions the window's tier (src/ink/tier.ts) has and how many rows each one
+// gets, and `fieldRows`, `alongside` and `beside` are the input field, the
+// side column and the right-hand column (the Python UI's, still drawn when a
+// caller sets one).
 
 import type { LineEditor } from '../input/editor.js';
 import { INPUT_MAX_ROWS, visibleField } from '../input/field.js';
@@ -17,10 +19,12 @@ import { displayWidth, fieldText, fit, graphemes, stripAnsi } from '../input/wid
 import { cutStyled, padStyled, visibleWidth, type Look } from '../live/rows.js';
 import type { Caption, Meter } from '../protocol.js';
 import { gradientAt, gradientPhase, LIME, makeTheme, ORANGE } from '../theme.js';
-import { agentRows, callRows, footerRow, NO_LIVE, noteRows, planRows, replyRows, REPLY_ROWS, statusRow, type Activity, type Live } from './live.js';
+import {
+  agentRows, callRows, footerRow, NO_LIVE, noteRows, planRows, replyRows, REPLY_ROWS, SIDE_RAIL, sideRows, statusRow, stripRows,
+  type Activity, type Live,
+} from './live.js';
+import { SIDE_COLUMNS, tierFor } from './tier.js';
 
-/** The widest block TMT draws, however wide the window is (MAX_CONTENT_WIDTH). */
-export const MAX_CONTENT_WIDTH = 100;
 /** Columns before the field: the bar and a gap. */
 export const PROMPT_PREFIX = 2;
 /** Visible rows of the reply in progress (LIVE_BODY_LINES). */
@@ -29,8 +33,6 @@ export const LIVE_BODY_LINES = REPLY_ROWS;
 export const GUTTER = 2;
 /** The narrowest left column a right-hand column may leave (agent_menu._MIN_CONTENT). */
 export const MIN_LEFT = 24;
-/** The rows to spare from which a blank row goes above the status row. */
-const SPACER_FROM = 10;
 
 /** The right-hand column as the backend rendered it: styled rows, and the width it was laid out for. */
 export interface Panel {
@@ -94,37 +96,43 @@ const UNINVERSE = '\x1b[27m';
 const RESET = '\x1b[0m';
 
 /**
- * The frame for a window `columns` x `rows`. It is never taller than
- * `rows - 1`: the row under the frame is where the cursor waits, and a frame
- * as tall as the window cannot be redrawn in place -- its top has already
- * scrolled away from the cursor moves that would reach it. (Ink would also
- * take a frame that tall as full-screen and erase the window from its home
- * row; see src/ink/terminal.tsx.)
+ * The frame for a window `columns` x `rows`: no row wider than the window and
+ * no more rows than it has. Its last row is the window's last row: the
+ * terminal is given no line break after it (src/ink/terminal.tsx), so even a
+ * frame as tall as the window is redrawn in place.
  *
- * Top to bottom: the reply, a blank row, the running tool calls, the status
- * row, the plan, the notes and agents, the box (the field's rows behind the
- * bar) and the footer; as the left column, flush with the foot of the region,
- * beside the right-hand column when there is one, flush with its top. When
- * the window is short the box and the footer are kept, then the status row,
- * then the tool call; the reply keeps three rows before the plan and the
- * notes get any.
+ * Top to bottom, with no blank row between them: the reply, the running tool
+ * calls, the status row, the plan, the notes and agents, the box (the field's
+ * rows behind the bar) and the footer. The tier decides what is drawn:
+ * - micro: one status row (the call it names has no row of its own), one
+ *   note, no plan and no agents;
+ * - short-wide: one status row, no plan;
+ * - compact: all of it, the plan six rows at most;
+ * - standard and wide: the plan, the agents and the session's counts and
+ *   caption go to a side column flush with the right edge (`sideRows`), and
+ *   the footer keeps its hint;
+ * - tall-narrow: the plan, the agents and the counts are one strip of five
+ *   rows at most above the box (`stripRows`).
+ * A caller's own right-hand column (`panel`) takes the side column's place,
+ * beside the compact layout. When the window is short the box and the footer
+ * are kept, then the status row, then the tool call; the reply keeps three
+ * rows before the plan and the notes get any.
  */
 export function composeFrame(state: FrameState, columns: number, rows: number): Frame {
-  const room = rows - 1;
-  // A spare column always: a row drawn to the last one wraps on terminals
-  // that auto-wrap, and costs a screen line the repaint does not know about.
-  const spare = Math.max(1, columns - 1);
+  const room = rows;
   const look: Look = { color: state.color, truecolor: state.truecolor };
   const theme = makeTheme(look);
-  const panel = usablePanel(state.panel, spare);
-  // The left column is what the right-hand column leaves, when there is one.
-  const leftWidth = panel ? spare - GUTTER - panel.width : spare;
-  const width = Math.min(MAX_CONTENT_WIDTH, Math.max(1, leftWidth));
+  const panel = usablePanel(state.panel, columns);
+  const tier = tierFor(columns, rows);
+  const layout = panel && SIDE_COLUMNS[tier] > 0 ? 'compact' : tier;
+  const side = SIDE_COLUMNS[layout];
+  // The left column is what the right-hand or the side column leaves.
+  const width = Math.max(1, panel ? columns - GUTTER - panel.width : columns - side);
   const inner = Math.max(1, width - PROMPT_PREFIX);
   const maxRows = Math.max(1, Math.min(INPUT_MAX_ROWS, room - 1));
   const empty: Frame = { rows: [], plain: [], field: { first: 0, count: 0, inner, maxRows, prefix: PROMPT_PREFIX } };
   if (room < 1) return empty;
-  if (state.bare) return bareFrame(state, Math.min(MAX_CONTENT_WIDTH, spare), room);
+  if (state.bare) return bareFrame(state, columns, room);
 
   const live = state.live ?? NO_LIVE;
   // The bar is lime between turns, on the colour cycle while one runs, orange while a question is open.
@@ -135,39 +143,45 @@ export function composeFrame(state: FrameState, columns: number, rows: number): 
   // the window is short.
   let left = room - field.length;
 
+  // The counts and the caption are the side column's where there is one, and
+  // the counts the strip's in a tall narrow window.
   const footer: Row[] = left > 0 ? [styledRow(footerRow({
     status: state.status, asking: state.ask !== null, askFooter: state.askFooter ?? '', busy: state.busy,
-    queued: state.pending.length, caption: state.caption, meter: state.meter,
+    queued: state.pending.length, caption: side ? '' : state.caption, meter: side || layout === 'tall-narrow' ? null : state.meter,
   }, width, look, theme))] : [];
   left -= footer.length;
   const status: Row[] = state.progress && left > 0 ? [styledRow(statusRow(state.progress, state.now, width, theme))] : [];
   left -= status.length;
-  const spacer: Row[] = status.length > 0 && left >= SPACER_FROM ? [styledRow('')] : [];
-  left -= spacer.length;
 
-  // The tool call that is running, then the reply (three rows are the least
-  // worth drawing), then the plan, the notes and the agents with what is left.
-  const calls = left > 0 ? callRows(live.calls, width, theme).slice(-left).map(styledRow) : [];
+  // The tool call that is running (the status row alone names it in a short
+  // or micro window), then the reply (three rows are the least worth
+  // drawing), then the plan, the notes and the agents with what is left.
+  const one = layout === 'micro' || layout === 'short-wide';
+  const calls = left > 0 && !one ? callRows(live.calls, width, theme).slice(-left).map(styledRow) : [];
   left -= calls.length;
   const reserve = state.reply ? Math.min(3, left) : 0;
-  const plan = planRows(live.plan, left - reserve, width, theme).map(styledRow);
+  const plan = layout === 'compact' ? planRows(live.plan, left - reserve, width, theme).map(styledRow) : [];
   left -= plan.length;
-  const notes = noteRows(live.notes, left - reserve, width, theme).map(styledRow);
+  const notes = noteRows(live.notes, layout === 'micro' ? Math.min(1, left - reserve) : left - reserve, width, theme).map(styledRow);
   left -= notes.length;
-  const agents = agentRows(live.agents, left - reserve, width, theme).map(styledRow);
+  const agents = layout === 'compact' || layout === 'short-wide' ? agentRows(live.agents, left - reserve, width, theme).map(styledRow) : [];
   left -= agents.length;
+  const strip = layout === 'tall-narrow' ? stripRows(live, state.meter, left - reserve, width, look, theme).map(styledRow) : [];
+  left -= strip.length;
   const reply: Row[] = state.reply && left > 0 ? replyRows(state.reply, Math.min(REPLY_ROWS, left), width, theme).map(styledRow) : [];
 
-  const column: Row[] = [...reply, ...spacer, ...calls, ...status, ...plan, ...notes, ...agents, ...field, ...footer];
+  const column: Row[] = [...reply, ...calls, ...status, ...plan, ...notes, ...agents, ...strip, ...field, ...footer];
   const first = column.length - footer.length - field.length;
 
-  const all = panel ? beside(column, panel.rows.slice(0, Math.max(0, room)), spare - GUTTER - panel.widest) : column;
+  const all = panel ? beside(column, panel.rows.slice(0, Math.max(0, room)), columns - GUTTER - panel.widest)
+    : side ? alongside(column, sideRows(live, state.meter, state.busy ? '' : state.caption, room, side, look, theme), width, theme.dim(SIDE_RAIL))
+    : column;
   const pad = all.length - column.length;
   // A window narrower than the box itself: every row is cut to fit rather
   // than left to wrap, so one frame row is always one screen row.
   for (const row of all) {
-    if (visibleWidth(row.styled) > columns - 1) {
-      row.styled = cutStyled(row.styled, columns - 1);
+    if (visibleWidth(row.styled) > columns) {
+      row.styled = cutStyled(row.styled, columns);
       row.plain = stripAnsi(row.styled);
     }
   }
@@ -209,11 +223,27 @@ const styledRow = (text: string): Row => ({ plain: stripAnsi(text), styled: text
  * wide enough (agent_panel.layout). `width` is the width its rows were laid
  * out for and `widest` the widest of them: the column is drawn flush right.
  */
-function usablePanel(panel: Panel | null, spare: number): { rows: string[]; width: number; widest: number } | null {
+function usablePanel(panel: Panel | null, columns: number): { rows: string[]; width: number; widest: number } | null {
   if (!panel || panel.rows.length === 0) return null;
   const widest = Math.max(0, ...panel.rows.map(visibleWidth));
   const width = Math.max(panel.width, widest);
-  return spare - GUTTER - width >= MIN_LEFT ? { rows: panel.rows, width, widest } : null;
+  return columns - GUTTER - width >= MIN_LEFT ? { rows: panel.rows, width, widest } : null;
+}
+
+/**
+ * The side column beside the left one, one region row per row of the taller,
+ * both flush with the bottom: the box and the session's counts stay on the
+ * foot. Each left row is padded to `width`, so the side column's rail runs
+ * down every row of the frame at the same column; a row the side column does
+ * not reach is the rail alone.
+ */
+function alongside(column: Row[], side: string[], width: number, rail: string): Row[] {
+  const height = Math.max(column.length, side.length);
+  return Array.from({ length: height }, (_, index) => {
+    const own = column[index - (height - column.length)]?.styled ?? '';
+    const other = side[index - (height - side.length)] ?? rail;
+    return styledRow(padStyled(cutStyled(own, width), width) + other);
+  });
 }
 
 /**
@@ -238,7 +268,7 @@ function beside(column: Row[], right: string[], cell: number): Row[] {
 /**
  * The field's rows, each behind `lead` (the coloured bar and a space), so a
  * wrapped line keeps the bar. The caret is drawn, not placed: the terminal's own cursor is
- * parked under the frame (see InkTerminal), so the caret is the cell under
+ * parked at column 0 of the frame's last row (see InkTerminal), so the caret is the cell under
  * it in inverse video, or an inverse space after the last character -- the
  * column `layoutField` keeps free for it.
  */

@@ -244,6 +244,59 @@ full-screen path (a frame as tall as the window: erase from the home row,
 committed rows on screen included; on Windows whenever either frame is that
 tall) is never taken, because the frame is shorter.
 
+## Layout tiers
+
+`tierFor(columns, rows)` (`src/ink/tier.ts`, pure) picks the layout from both
+axes, tested in this order; `composeFrame` draws each one as designed rather
+than squeezed or stretched.
+
+| Tier | When | Example | The live frame |
+|---|---|---|---|
+| `micro` | under 60 columns, under 40 rows | 40x12 | reply, one status row (no call row: it names the call), one note, composer, footer; no plan, no agents; the header is the one row `│ TMT <version>` |
+| `tall-narrow` | under 60 columns, 40 rows or more | 50x60 | as compact, but the plan, the agents and the counts are one strip above the composer: a heading row (`plan · agents` and the counts) and four items at most, the rest counted (`… +N more`) |
+| `short-wide` | under 16 rows | 200x14 | reply, one status row, notes, agents, composer, footer; no plan; the one-row header |
+| `compact` | anything else | 80x24 | everything in one column, the plan six rows at most |
+| `standard` | 100 columns and 30 rows or more | 120x40 | a side column of 30 columns on the right |
+| `wide` | 160 columns and 40 rows or more | 300x60 | a side column of 34 columns on the right |
+
+The side column belongs to the live frame only. It is flush with the right
+edge, behind a dim `╎` rail that runs down every row of the frame, its last row
+level with the footer: the plan (every step that fits, not six), the agents
+(the name over what each does) and the session's counts and, between turns,
+its caption, each under a dim one-word heading (`plan`, `agents`, `session`).
+The footer keeps only its hint. The frame's rows are the left column padded to
+its width with the side column's row joined on, in the same row-string model.
+
+Committed rows never get a side column. They are written once at the
+transcript width of the tier at commit time (`transcriptWidth`: the window,
+less the side column in a standard or wide window, with no cap) and are not
+laid out again on a later resize; the live reply is laid out at the same
+width, so the answer `final` commits wraps as it streamed.
+
+Every row has the whole width: a frame or committed row may be exactly as wide
+as the window (xterm.js defers the wrap, so a full row is one row, pinned by
+`test/ink.test.ts`), the text of every block starts at column 2 after its
+rail (the footer's gutter is blank), and a right-aligned caption ends on the
+last column. Only the field keeps a spare cell, its last column, for the
+caret. The footer is the window's last row: the frame may be as tall as the
+window, Ink is told the window has one row more so it never takes the frame
+for a full-screen one, the line break Ink ends the frame with is not written,
+and the hidden cursor waits at column 0 of the last row. A young session's
+record starts on the top row and the blank rows between it and the frame (the
+window's rows less the record's and the frame's) hold the box on the foot.
+This replaces the spare column, the blank row above the status row and the
+`rows - 1` frame of "How it draws".
+
+Limits: a terminal that hands back rows on a grow hands back the frame rows an
+earlier shrink pushed up, not the record above them, so once they are erased
+the top of the window is blank until output fills it. In a standard or wide
+window every frame row reaches the right edge, so a narrower window mid-turn
+re-wraps each into several rows and pushes more of them above the window
+than a one-column frame would; xterm.js gives them back only as far as a later
+grow in rows makes room, Windows Terminal never. A full-width row relies on
+the terminal deferring the wrap; that is checked in xterm.js only, not in a
+Windows console.
+
 ## The input field
 
 `src/input/field.ts` holds the three pure functions the Python side has

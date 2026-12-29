@@ -37,6 +37,9 @@ DESIGN_PRINCIPLES.md
 # places the caret on a click. Per-install choices, like the line above.
 .tmt_ui
 .tmt_mouse
+# Which look the TypeScript front end draws (tmt or claude). A per-install
+# choice, like the two lines above.
+.tmt_ui_theme
 # The commands the user has allowed or denied the bash tool, per workspace and
 # globally. TMT's own state, and per-machine: a rule one person approved on
 # their checkout is not a rule anyone else agreed to.

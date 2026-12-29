@@ -4,9 +4,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { INPUT_MAX_ROWS, layoutField } from '../src/input/field.js';
 import { PROMPT_PREFIX as INK_PROMPT_PREFIX } from '../src/ink/layout.js';
+import { transcriptWidth } from '../src/ink/tier.js';
 import { LIVE_BODY_LINES, MAX_CONTENT_WIDTH, PROMPT_PREFIX as LIVE_PROMPT_PREFIX } from '../src/live/frame.js';
 import type { SessionScreen } from '../src/live/session.js';
-import { FakeTerminal, forbiddenIn, isField, isRule, rowsWhere, showsPainted } from './harness.js';
+import { FakeTerminal, forbiddenIn, isField, isRule, leftColumn, rowsWhere, showsPainted } from './harness.js';
 import { createSessionScreen, INK } from './screens.js';
 
 const SIZES: [number, number][] = [[80, 24], [40, 12], [160, 50]];
@@ -28,6 +29,25 @@ function open(term: FakeTerminal, options: { mouseCaret?: boolean } = {}): Sessi
 const RULES = INK ? 0 : 2;
 /** The columns before the field: the Python UI's ` > `, or the Ink composer's bar and a space. */
 const PROMPT_PREFIX = INK ? INK_PROMPT_PREFIX : LIVE_PROMPT_PREFIX;
+/**
+ * The rows under the frame: the Python UI's cursor row, none on the Ink
+ * screen, whose footer (here the status row) is the window's last row.
+ */
+const UNDER = INK ? 0 : 1;
+/** The status row as drawn: the Python UI's one-column indent, the Ink screen's two-column gutter. */
+const STATUS_ROW = (INK ? '  ' : ' ') + STATUS;
+/** The columns the field may use: the Python box's, capped and with a spare column, or the Ink transcript's whole width. */
+const fieldWidth = (columns: number, rows: number): number => (INK ? transcriptWidth(columns, rows) : Math.min(MAX_CONTENT_WIDTH, columns - 1));
+/** No row wider than the window: the Python UI keeps a spare column, the Ink screen uses every one. */
+const expectFits = (row: string, columns: number): void => {
+  if (INK) expect(row.length).toBeLessThanOrEqual(columns);
+  else expect(row.length).toBeLessThan(columns);
+};
+/** The row under the frame: the Python UI's blank cursor row; on the Ink screen the frame's own last row. */
+const expectFootRow = (term: FakeTerminal, rows: number): void => {
+  if (INK) expect(leftColumn(term.viewport()[rows - 1]!)).toBe(STATUS_ROW);
+  else expect(term.viewport()[rows - 1]).toBe('');
+};
 
 /**
  * Where the box is in the window: the row above it (the rule on the Python
@@ -35,10 +55,11 @@ const PROMPT_PREFIX = INK ? INK_PROMPT_PREFIX : LIVE_PROMPT_PREFIX;
  * (the rule, or the footer), and the status row.
  */
 function box(term: FakeTerminal): { top: number; field: number; bottom: number; status: number } {
-  const view = term.viewport();
+  // The Ink screen's side column (standard and wide windows) is on the right of its rail; the box is on the left.
+  const view = term.viewport().map(leftColumn);
   const rules = rowsWhere(view, isRule);
   const fields = rowsWhere(view, isField);
-  const status = view.indexOf(` ${STATUS}`);
+  const status = view.indexOf(STATUS_ROW);
   if (INK) return { top: fields[0]! - 1, field: fields[0]!, bottom: fields.at(-1)! + 1, status };
   return { top: rules[0]!, field: fields[0]!, bottom: rules[1]!, status };
 }
@@ -62,10 +83,10 @@ describe.each(SIZES)('live frame at %ix%i', (columns, rows) => {
     const screen = open(term);
     screen.setStatus(STATUS);
     await term.settle();
-    // Field, bottom rule (the Python look's), status, then the row the cursor waits on.
-    expect(box(term)).toEqual(INK ? { top: rows - 4, field: rows - 3, bottom: rows - 2, status: rows - 2 }
+    // Field, bottom rule (the Python look's), status, then the row the cursor waits on (the Python look's).
+    expect(box(term)).toEqual(INK ? { top: rows - 3, field: rows - 2, bottom: rows - 1, status: rows - 1 }
       : { top: rows - 5, field: rows - 4, bottom: rows - 3, status: rows - 2 });
-    expect(term.viewport()[rows - 1]).toBe('');
+    expectFootRow(term, rows);
   });
 
   it('keeps the box still while lines stream past, and keeps every line in the scrollback', async () => {
@@ -116,13 +137,13 @@ describe.each(SIZES)('live frame at %ix%i', (columns, rows) => {
     screen.setReply(Array.from({ length: 80 }, (_, index) => `reply row ${index}`).join('\n'));
     await term.settle();
     const view = term.viewport();
-    expect(view[rows - 1]).toBe('');
-    expect(box(term).status).toBe(rows - 2);
-    // The window less the cursor's row, the box and the status row, and on the
-    // Python look the reply box's own two rules; and never more than the ten
-    // rows the Python relay shows.
+    expectFootRow(term, rows);
+    expect(box(term).status).toBe(rows - 1 - UNDER);
+    // The window less the cursor's row (the Python look's), the box and the
+    // status row, and on the Python look the reply box's own two rules; and
+    // never more than the ten rows the Python relay shows.
     const shown = view.filter((row) => row.includes('reply row'));
-    expect(shown).toHaveLength(Math.min(LIVE_BODY_LINES, rows - 1 - (INK ? 1 : 3) - 1 - (INK ? 0 : 2)));
+    expect(shown).toHaveLength(Math.min(LIVE_BODY_LINES, rows - UNDER - (INK ? 1 : 3) - 1 - (INK ? 0 : 2)));
     expect(shown.at(-1)).toContain('reply row 79');
     expect(term.scrollback().some((row) => row.includes('reply row'))).toBe(false);
     expect(forbiddenIn(term.raw)).toEqual([]);
@@ -137,15 +158,15 @@ describe.each(SIZES)('live frame at %ix%i', (columns, rows) => {
     await term.settle();
     const view = term.viewport();
     const { top, bottom, status } = box(term);
-    expect(status).toBe(rows - 2);
-    const inner = Math.min(MAX_CONTENT_WIDTH, columns - 1) - PROMPT_PREFIX;
+    expect(status).toBe(rows - 1 - UNDER);
+    const inner = fieldWidth(columns, rows) - PROMPT_PREFIX;
     expect(bottom - top - 1).toBe(Math.min(INPUT_MAX_ROWS, layoutField(text, inner).length));
     // On the Python look only the first row carries the marker and the rest line up under the text;
     // on the Ink one every row keeps the bar.
     const rows_ = view.slice(top + 1, bottom);
     expect(rows_[0]!.startsWith(INK ? '▌ word' : ' > word')).toBe(true);
     for (const row of rows_.slice(1)) expect(row.startsWith(INK ? '▌ word' : '   word')).toBe(true);
-    for (const row of view) expect(row.length).toBeLessThan(columns);
+    for (const row of view) expectFits(row, columns);
   });
 });
 
@@ -186,15 +207,15 @@ describe('resize', () => {
         await term.settle();
         const view = term.viewport();
         expectNoStaleRows(term);
-        expect(box(term).status).toBe(toRows - 2);
-        expect(view[toRows - 1]).toBe('');
-        // Every row of the frame is cut to the window with a column to spare; a row of the record is the terminal's to wrap.
-        for (const row of view.filter((text) => !/^(line \d+ |x+$)/.test(text))) expect(row.length).toBeLessThan(toColumns);
+        expect(box(term).status).toBe(toRows - 1 - UNDER);
+        expectFootRow(term, toRows);
+        // Every row of the frame is cut to the window (with a column to spare on the Python look); a row of the record is the terminal's to wrap.
+        for (const row of view.filter((text) => !/^(line \d+ |x+$)/.test(text))) expectFits(row, toColumns);
         // Output after the resize lands above the box, at the new width.
         screen.commit('after the resize');
         await term.settle();
         expect(term.viewport()).toContain('after the resize');
-        expect(box(term).status).toBe(toRows - 2);
+        expect(box(term).status).toBe(toRows - 1 - UNDER);
         expectNoStaleRows(term);
         expect(forbiddenIn(term.raw)).toEqual([]);
       });
@@ -211,7 +232,7 @@ describe('resize', () => {
       term.resize(columns, rows);
       await term.settle();
       expectNoStaleRows(term);
-      expect(box(term).status).toBe(rows - 2);
+      expect(box(term).status).toBe(rows - 1 - UNDER);
       expect(term.all()).toContain('header');
     }
   });
@@ -227,8 +248,8 @@ describe('resize', () => {
       term.resize(columns, rows);
       await term.settle();
       expectNoStaleRows(term);
-      expect(box(term).status).toBe(rows - 2);
-      for (const row of term.viewport()) expect(row.length).toBeLessThan(columns);
+      expect(box(term).status).toBe(rows - 1 - UNDER);
+      for (const row of term.viewport()) expectFits(row, columns);
     }
   });
 
@@ -241,7 +262,7 @@ describe('resize', () => {
     for (const columns of [78, 70, 61, 55, 47, 40, 52, 66, 90]) term.resize(columns, 24);
     await term.settle();
     expectNoStaleRows(term);
-    expect(box(term).status).toBe(22);
+    expect(box(term).status).toBe(23 - UNDER);
   });
 
   it('falls back to the foot of the window when the terminal never answers', async () => {
@@ -254,7 +275,7 @@ describe('resize', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await term.settle();
     expectNoStaleRows(term);
-    expect(box(term).status).toBe(18);
+    expect(box(term).status).toBe(19 - UNDER);
   });
 });
 
@@ -297,8 +318,8 @@ describe.each([['xterm.js', false], ['conpty', true]] as const)('a young session
     const view = term.viewport();
     expect(view).toContain('Quick answer for: quick two');
     expect(view).toContain('> quick two: list the open TODOs');
-    expect(box(term).status).toBe(18);
-    expect(view[19]).toBe('');
+    expect(box(term).status).toBe(19 - UNDER);
+    expectFootRow(term, 20);
     expectNoStaleRows(term);
     expectRecord(term, TALK);
     expect(forbiddenIn(term.raw)).toEqual([]);
@@ -315,7 +336,7 @@ describe.each([['xterm.js', false], ['conpty', true]] as const)('a young session
       term.resize(columns, rows);
       await term.settle();
       expect(term.viewport()).toContain('Quick answer for: quick two');
-      expect(box(term).status).toBe(rows - 2);
+      expect(box(term).status).toBe(rows - 1 - UNDER);
       expectNoStaleRows(term);
       expectRecord(term, TALK);
     }
@@ -339,7 +360,7 @@ describe.each([['xterm.js', false], ['conpty', true]] as const)('a young session
       await term.settle(1);
       const view = term.viewport();
       const { top, status } = box(term);
-      expect(status).toBe(22);
+      expect(status).toBe(23 - UNDER);
       if (index < 12) {
         // Until it fills the window, the conversation sits on the box, the
         // blank rows above it; a shrink then takes blank rows first.
@@ -399,12 +420,12 @@ describe('a live reply resized (defect 2)', () => {
     const view = term.viewport();
     expect(view.filter((row) => row.includes('streamed line'))).toHaveLength(10);
     expect(new Set(view.filter((row) => row.includes('streamed line'))).size).toBe(10);
-    expect(box(term).status).toBe(38);
+    expect(box(term).status).toBe(39 - UNDER);
     screen.setReply('');
     screen.commit('\nStreaming finished.');
     await term.settle();
     expect(term.viewport().some((row) => row.includes('streamed line'))).toBe(false);
-    expect(box(term).status).toBe(38);
+    expect(box(term).status).toBe(39 - UNDER);
     expect(rowsWhere(term.all(), isRule)).toHaveLength(RULES);
     expect(forbiddenIn(term.raw)).toEqual([]);
   });
@@ -423,16 +444,16 @@ describe('a live reply resized (defect 2)', () => {
     term.resize(80, 10);
     await term.settle();
     let view = term.viewport();
-    expect(box(term).status).toBe(8);
-    expect(view[9]).toBe('');
-    // Nine rows less the cursor's, the box, its status row and, on the Python look, the reply box's rules.
-    expect(replies(view)).toEqual(INK ? ['reply 5', 'reply 6', 'reply 7', 'reply 8', 'reply 9', 'reply 10', 'reply 11'] : ['reply 9', 'reply 10', 'reply 11']);
+    expect(box(term).status).toBe(9 - UNDER);
+    expectFootRow(term, 10);
+    // Ten rows less the cursor's (the Python look's), the box, its status row and, on the Python look, the reply box's rules.
+    expect(replies(view)).toEqual(INK ? ['reply 4', 'reply 5', 'reply 6', 'reply 7', 'reply 8', 'reply 9', 'reply 10', 'reply 11'] : ['reply 9', 'reply 10', 'reply 11']);
     expect(rowsWhere(term.all(), isRule)).toHaveLength(RULES);
     expect(rowsWhere(term.all(), isField)).toHaveLength(1);
     term.resize(80, 24);
     await term.settle();
     view = term.viewport();
-    expect(box(term).status).toBe(22);
+    expect(box(term).status).toBe(23 - UNDER);
     expect(replies(view)).toEqual(Array.from({ length: 10 }, (_, index) => `reply ${index + 2}`));
     // Given back by a terminal that pulls rows out of the scrollback, and then
     // erased with the frame; kept by one that does not, out of reach.
@@ -777,6 +798,6 @@ describe('terminal modes', () => {
     screen.resume();
     await term.settle();
     expect(term.rawMode).toBe(true);
-    expect(box(term).status).toBe(22);
+    expect(box(term).status).toBe(23 - UNDER);
   });
 });

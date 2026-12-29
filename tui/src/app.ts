@@ -16,9 +16,9 @@ import { Header } from './ink/components/Header.js';
 import { Notice, type NoticeKind } from './ink/components/Notice.js';
 import { Task } from './ink/components/Task.js';
 import { failed, ToolCall } from './ink/components/ToolCall.js';
-import { MAX_CONTENT_WIDTH } from './ink/layout.js';
 import { NO_LIVE, RAIL, railed, type Call, type Live, type Note } from './ink/live.js';
 import { createInkSessionScreen, type InkSessionScreen, type Input, type InterruptKey, type Output } from './ink/screen.js';
+import { tierFor, transcriptWidth } from './ink/tier.js';
 import type { AgentCard, BackendEvent, Caption, Choice, Meter, PlanStep } from './protocol.js';
 import { detectTruecolor, makeTheme, type Theme } from './theme.js';
 import { wrapRows } from './wrap.js';
@@ -184,15 +184,19 @@ class App {
     }
   }
 
-  /** The width committed blocks are laid out for: the box's, less the spare column. */
+  /**
+   * The width committed blocks are laid out for: the transcript's, the window
+   * less the side column where it has one (src/ink/tier.ts). Taken when a
+   * block is committed; a later resize does not lay the record out again.
+   */
   private width(): number {
-    return Math.min(MAX_CONTENT_WIDTH, Math.max(1, (this.options.stdout.columns || 80) - 1));
+    return transcriptWidth(this.options.stdout.columns || 80, this.options.stdout.rows || 24);
   }
 
   /**
    * Committed rows, wrapped at a word boundary to the width the frame is drawn
    * at, as it is now: a row left to the terminal would be cut mid-word at the
-   * window's edge, and run past the 100-column block in a wide window.
+   * window's edge, and run under the side column in a wide window.
    */
   private commit(...lines: string[]): void {
     const width = this.width();
@@ -235,7 +239,7 @@ class App {
     if (FLUSHES.has(item.type)) this.flushCall();
     switch (item.type) {
       case 'session':
-        this.block(Header, { version: this.version, workspace: item.workspace, tip: item.tip });
+        this.block(Header, { version: this.version, workspace: item.workspace, tip: item.tip, tier: tierFor(this.options.stdout.columns || 80, this.options.stdout.rows || 24) });
         return;
       case 'prompt':
         this.turn = false;

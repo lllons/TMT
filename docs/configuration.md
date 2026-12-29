@@ -11,6 +11,7 @@
 | reply format | `tags`, from `.tmt_protocol`; set in Settings ("Model Reply Format"). `json` is the other value. See [Reply format](reply-format.md) |
 | project context | on, from `.tmt_context`; set in Settings. See [Project context](project-context.md) |
 | UI | `python`, from `.tmt_ui`; set in Settings ("UI"). `typescript` is the other value and takes effect on the next start. Overridden for one run by `--ui python\|typescript`, then by `TMT_UI`. See [Interface](interface.md#the-typescript-ui-optional) |
+| theme | `tmt`, from `.tmt_ui_theme`; set in Settings ("Theme", shown only while UI is `typescript`). `claude` is the other value and takes effect on the next start. Only the TypeScript UI reads it |
 | click to place caret | `off`, from `.tmt_mouse`; set in Settings ("Click To Place Caret"). Only the TypeScript UI reads it |
 | `TMT_GIT_NAME` | `TMT code` |
 | `TMT_GIT_EMAIL` | none — required before TMT will commit |

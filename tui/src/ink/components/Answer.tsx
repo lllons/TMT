@@ -1,6 +1,7 @@
-// The answer, in the record: a blank row, then the markdown body on a heavy
-// green rail (the same rows the reply showed live on a lime one, laid out
-// once), and a blank row to set it off from the composer under it.
+// The answer, in the record: the markdown body on a heavy green rail (the
+// same rows the reply showed live on a lime one, laid out once at the same
+// width). No blank row around it: the rail sets it off, and the composer sits
+// right under it.
 
 import { renderMarkdown } from '../../markdown.js';
 import { RAIL, railed } from '../live.js';
@@ -13,7 +14,7 @@ export interface AnswerProps extends BlockProps {
 export function answerRows({ theme, width, text }: AnswerProps): string[] {
   const body = renderMarkdown(text, theme, Math.max(1, width - 2));
   const rail = theme.success(RAIL.heavy);
-  return body.length === 0 ? [] : ['', ...body.map((row) => railed(rail, row)), ''];
+  return body.map((row) => railed(rail, row));
 }
 
 export function Answer(props: AnswerProps) {

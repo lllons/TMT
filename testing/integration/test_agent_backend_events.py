@@ -43,20 +43,25 @@ HELLO = {"v": 1, "type": "hello", "columns": 100, "rows": 30}
 class Pinned:
     """Every setting a driven session reads, pointed somewhere fixed and temporary.
 
-    The reply format, the tip cursor, the project context, the checkpoint
-    store, the clock and the terminal size: each is a fact about the machine,
-    and a test that read them would be asking about the machine.
+    The reply format, the tip cursor, the project context, the TypeScript UI
+    theme, the checkpoint store, the clock and the terminal size: each is a
+    fact about the machine, and a test that read them would be asking about
+    the machine.
     """
 
     def __enter__(self):
         self.dir = Path(tempfile.mkdtemp(prefix="tmt_backend_"))
         (self.dir / "protocol").write_text("json\n", encoding="utf-8")
         (self.dir / "context").write_text("off\n", encoding="utf-8")
+        (self.dir / "theme").write_text("tmt\n", encoding="utf-8")
         self.saved = (agent_config.PROTOCOL_FILE, agent_config.PROTOCOL,
                       agent_config.TIP_FILE, agent_config.PROJECT_CONTEXT_FILE,
                       agent_config.PROJECT_CONTEXT, agent_config.CHECKPOINT_DIR,
                       agent_menu._clock, os.environ.get("COLUMNS"),
-                      os.environ.get("LINES"))
+                      os.environ.get("LINES"),
+                      agent_config.THEME_FILE, agent_config.THEME)
+        agent_config.THEME_FILE = self.dir / "theme"
+        agent_config.THEME = "tmt"
         agent_config.PROTOCOL_FILE = self.dir / "protocol"
         agent_config.PROTOCOL = "json"
         agent_config.TIP_FILE = self.dir / "tip"
@@ -69,7 +74,8 @@ class Pinned:
     def __exit__(self, *exc):
         (agent_config.PROTOCOL_FILE, agent_config.PROTOCOL, agent_config.TIP_FILE,
          agent_config.PROJECT_CONTEXT_FILE, agent_config.PROJECT_CONTEXT,
-         agent_config.CHECKPOINT_DIR, agent_menu._clock, columns, lines) = self.saved
+         agent_config.CHECKPOINT_DIR, agent_menu._clock, columns, lines,
+         agent_config.THEME_FILE, agent_config.THEME) = self.saved
         for name, value in (("COLUMNS", columns), ("LINES", lines)):
             if value is None:
                 os.environ.pop(name, None)
@@ -261,6 +267,16 @@ ANSWER = {"action": "end_conversation", "message": "Done — wrote notes.txt ✓
           "next_step": "Review the notes"}
 
 
+def popup_commands():
+    """What the Python UI's slash-command popup shows for a line that is just `/`.
+
+    The prompt box is handed `agent_commands.completions` as its completer
+    (TMT.py) and draws every (name, summary) it returns for the typed text.
+    """
+    return [{"name": name, "description": summary}
+            for name, summary in agent_commands.completions("/")]
+
+
 def in_order(seen, expected):
     """Whether `expected` occurs in `seen` in that order, gaps allowed."""
     position = 0
@@ -289,10 +305,12 @@ def test_a_whole_turn_arrives_as_events_in_the_order_it_happened():
     ready = client.events[0]
     assert ready["v"] == 1
     for key in ("protocol", "mouse", "model", "provider", "workspace", "version",
-                "columns", "rows", "effort", "configured"):
+                "columns", "rows", "effort", "configured", "theme", "commands"):
         assert key in ready, key
     assert (ready["columns"], ready["rows"]) == (100, 30), ready
     assert ready["protocol"] == "json" and ready["mouse"] in ("off", "on")
+    assert ready["theme"] == "tmt", ready["theme"]
+    assert ready["commands"] == popup_commands(), ready["commands"]
 
     tools = [(event["action"], event.get("status")) for event in client.of("tool_end")]
     assert tools == [("write_file", "done"), ("delete_file", "done"),
@@ -472,6 +490,39 @@ def test_reload_rereads_the_settings_and_sends_them_back():
     code, client, _, _ = drive(script(also=reload), [ANSWER])
     settings = client.of("settings")
     assert len(settings) == 1 and settings[0]["protocol"] == "json", settings
+
+
+def test_ready_and_settings_carry_the_saved_theme_and_the_popup_commands():
+    """`theme` is the saved word, re-read on `reload`; `commands` is the popup's
+    list, name and one-line description, in the popup's order. Both events carry
+    both fields, and the pinned theme file means nothing here reads the machine."""
+    def saved(word):
+        agent_config.THEME_FILE.write_text(word + "\n", encoding="utf-8")
+
+    def reload(client, event):
+        if event["type"] == "prompt":
+            saved("tmt")                          # changed after `ready` was sent
+            return [{"v": 1, "type": "reload"}]
+        if event["type"] == "settings":
+            return [{"v": 1, "type": "quit"}]
+        return None
+
+    code, client, _, _ = drive(script(also=reload), [ANSWER],
+                               before=lambda client: saved("claude"))
+    assert code == 0, client.events[-3:]
+    ready, settings = client.of("ready")[0], client.of("settings")[0]
+    assert ready["theme"] == "claude" and settings["theme"] == "tmt", (ready, settings)
+    expected = popup_commands()
+    assert ready["commands"] == expected and settings["commands"] == expected
+    names = [command["name"] for command in ready["commands"]]
+    assert names[0] == "/help" and "/config" in names and "/quit" in names, names
+    assert len(names) == len(set(names)), names
+    for command in ready["commands"]:
+        assert set(command) == {"name", "description"}, command
+        assert command["name"].startswith("/") and command["description"], command
+    config = [command for command in ready["commands"] if command["name"] == "/config"]
+    assert config == [{"name": "/config",
+                       "description": "the settings a request runs under"}], config
 
 
 def test_a_workspace_that_needs_confirming_is_asked_through_an_approval():

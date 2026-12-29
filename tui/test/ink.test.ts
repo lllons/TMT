@@ -1,7 +1,7 @@
 // What only the Ink screen has to prove: every byte written through a whole
 // session -- streaming, resizes, a shrink mid-stream, the exit -- is free of
 // the sequences that cost the scrollback; Ink never owns the keyboard or the
-// resize; the cursor waits under the frame with the caret drawn; and nothing
+// resize; the cursor waits on the frame's last row with the caret drawn; and nothing
 // of Ink's reaches the terminal once the screen has let it go. The shared
 // scenarios (test/live.test.ts and the rest) run against it too, in the
 // `ink` project.
@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Box, Text } from 'ink';
 import { createElement } from 'react';
 import { createInkSessionScreen, type InkSessionScreen } from '../src/ink/screen.js';
-import { FakeTerminal, forbiddenIn, isField, isRule, rowsWhere } from './harness.js';
+import { FakeTerminal, forbiddenIn, isField, isRule, leftColumn, rowsWhere } from './harness.js';
 
 const STATUS = 'status: thinking';
 
@@ -27,7 +27,8 @@ function open(term: FakeTerminal, options: { mouseCaret?: boolean } = {}): InkSe
 }
 
 // Ink's full-screen path: home the cursor and erase the window, committed
-// rows on it included. Never taken, because the frame is never that tall.
+// rows on it included. Never taken: Ink is told the window has a row more
+// than the tallest frame.
 const HOME = /\x1b\[(?:1;1)?H|\x1b\[2J/;
 
 /** No frame left anywhere but the live one: one composer (and no rule), one status row, in the whole buffer. */
@@ -38,13 +39,12 @@ function expectNoStaleRows(term: FakeTerminal): void {
   expect(rowsWhere(all, (row) => row.includes(STATUS))).toHaveLength(1);
 }
 
-/** The box on the last rows: field, status, then the cursor's row. */
+/** The box on the last rows: the field, then the status row on the window's last row. */
 function expectBoxOnFoot(term: FakeTerminal): void {
-  const view = term.viewport();
+  const view = term.viewport().map(leftColumn);
   const rows = term.term.rows;
-  expect(view[rows - 1]).toBe('');
-  expect(view[rows - 2]).toBe(` ${STATUS}`);
-  expect(isField(view[rows - 3]!)).toBe(true);
+  expect(view[rows - 1]).toBe(`  ${STATUS}`);
+  expect(isField(view[rows - 2]!)).toBe(true);
 }
 
 describe('the Ink screen, byte for byte', () => {
@@ -115,6 +115,47 @@ describe('the Ink screen, byte for byte', () => {
     expect(term.all().filter((row) => row.startsWith('y'))).toEqual(['y'.repeat(120)]);
   });
 
+  it('writes rows exactly as wide as the window with no double advance, early wrap or second write, through a resize and back', async () => {
+    const term = new FakeTerminal(80, 24);
+    const screen = open(term);
+    // A footer that ends on the last column: the caption flush right.
+    screen.setCaption({ clock: '09:30:00', provider: 'Prov', model: 'Model' });
+    screen.commit('a'.repeat(80));
+    screen.commit('next');
+    await term.settle();
+    const fullRow = (): number => term.all().indexOf('a'.repeat(80));
+    const buffer = term.term.buffer.active;
+    // The full row is one row, the next one right under it and not a wrap of it.
+    expect(term.all()[fullRow() + 1]).toBe('next');
+    expect(buffer.getLine(fullRow() + 1)!.isWrapped).toBe(false);
+    // The footer is the window's last row, all 80 cells of it, and the cursor waits at column 0 of it (no wrap pending).
+    expect(term.viewport()[23]).toHaveLength(80);
+    expect(term.viewport()[23]!.endsWith('09:30:00 · Prov · Model')).toBe(true);
+    expect([buffer.cursorY, buffer.cursorX]).toEqual([23, 0]);
+    // Each paint is one synchronized write: the erase and the rows inside one pair of markers.
+    const writes: string[] = [];
+    const write = term.stdout.write;
+    term.stdout.write = (data: string) => { writes.push(data); return write(data); };
+    term.type('x');
+    await term.settle();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatch(/^\x1b\[\?2026h\r(?:\x1b\[\d+A)?\x1b\[J/);
+    expect(writes[0]!.endsWith('\r\x1b[?2026l')).toBe(true);
+    term.stdout.write = write;
+    // Narrower, the full row is two; as wide again, one; the frame is on the foot both times and nothing is left of the old one.
+    for (const [columns, rows] of [[60, 24], [80, 24]] as const) {
+      term.resize(columns, rows);
+      await term.settle();
+      expect(term.all().filter((row) => row.startsWith('a'))).toEqual(columns === 80 ? ['a'.repeat(80)] : ['a'.repeat(60), 'a'.repeat(20)]);
+      expect(term.all()[term.all().lastIndexOf(columns === 80 ? 'a'.repeat(80) : 'a'.repeat(20)) + 1]).toBe('next');
+      expect(term.viewport()[rows - 1]!.endsWith('09:30:00 · Prov · Model')).toBe(true);
+      expect(term.viewport()[rows - 1]).toHaveLength(columns);
+      expect(rowsWhere(term.all(), isField)).toHaveLength(1);
+      expect(rowsWhere(term.all(), (row) => row.includes('09:30:00'))).toHaveLength(1);
+    }
+    expect(forbiddenIn(term.raw)).toEqual([]);
+  });
+
   it('commits an Ink component once, measured, like text', async () => {
     const term = new FakeTerminal(80, 24);
     const screen = open(term);
@@ -151,7 +192,7 @@ describe('the Ink screen and the terminal', () => {
     expect(term.stdout.listenerCount('resize')).toBe(0);
   });
 
-  it('parks the hidden cursor at column 0 under the frame and draws the caret in the field', async () => {
+  it('parks the hidden cursor at column 0 of the frame\'s last row and draws the caret in the field', async () => {
     const term = new FakeTerminal(80, 24);
     const screen = open(term);
     screen.setStatus(STATUS);
