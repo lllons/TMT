@@ -1,5 +1,7 @@
 """Configuration and optional dependency compatibility for the local agent."""
 
+import importlib
+import importlib.util
 import json
 import os
 import re
@@ -8,11 +10,24 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-try:
-    import requests
-    HAS_REQUESTS = True
-except ModuleNotFoundError:
-    HAS_REQUESTS = False
+class _Lazy:
+    """Builds the real object on first attribute use. `requests` and `rich`
+    are ~250 ms of startup that nothing needs until a model call or a print."""
+
+    def __init__(self, build):
+        self.__dict__["_build"] = build
+
+    def __getattr__(self, name):
+        real = self.__dict__.get("_real")
+        if real is None:
+            real = self.__dict__["_real"] = self._build()
+        return getattr(real, name)
+
+
+HAS_REQUESTS = importlib.util.find_spec("requests") is not None
+if HAS_REQUESTS:
+    requests = _Lazy(lambda: importlib.import_module("requests"))
+else:
     class _Response:
         def __init__(self, response):
             self._response = response
@@ -55,23 +70,12 @@ except ModuleNotFoundError:
 
     requests = _RequestsCompat()
 
-try:
-    from rich.console import Console
-    from rich.panel import Panel
-except ModuleNotFoundError:
+if importlib.util.find_spec("rich") is not None:
+    def Console():
+        return _Lazy(lambda: importlib.import_module("rich.console").Console())
+else:
     def _remove_console_markup(value):
         return re.sub(r"\[/?[A-Za-z][^\]]*\]", "", str(value))
-
-    class Panel:
-        def __init__(self, renderable, *args, **kwargs):
-            self.renderable = renderable
-
-        @classmethod
-        def fit(cls, renderable, *args, **kwargs):
-            return cls(renderable, *args, **kwargs)
-
-        def __str__(self):
-            return str(self.renderable)
 
     class Console:
         def print(self, *objects, **kwargs):
@@ -1002,17 +1006,22 @@ STREAM_ENABLED = HAS_REQUESTS and os.environ.get("TMT_STREAM", "1").lower() not 
 FORCE_IPV4 = True
 VERIFY_SSL = True
 
-class _IPv4Adapter(requests.adapters.HTTPAdapter):
-    def init_poolmanager(self, *args, **kwargs):
-        kwargs["source_address"] = ("0.0.0.0", 0)
-        return super().init_poolmanager(*args, **kwargs)
+def _new_session():
+    class _IPv4Adapter(requests.adapters.HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            kwargs["source_address"] = ("0.0.0.0", 0)
+            return super().init_poolmanager(*args, **kwargs)
 
-_session = requests.Session()
-if FORCE_IPV4:
-    _session.mount("https://", _IPv4Adapter())
-if not VERIFY_SSL:
-    import urllib3
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    session = requests.Session()
+    if FORCE_IPV4:
+        session.mount("https://", _IPv4Adapter())
+    if not VERIFY_SSL:
+        import urllib3
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    return session
+
+
+_session = _Lazy(_new_session)
 
 # A workspace can be a real project rather than a scratch folder, so every
 # reader of it needs a ceiling. Without one, a large tree either floods the
