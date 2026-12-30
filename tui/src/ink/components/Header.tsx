@@ -22,7 +22,9 @@ export function headerRows({ theme, width, version, workspace, tip, tier }: Head
   const rows = [railed(rail, theme.bold(theme.success('TMT')) + (version ? ' ' + theme.dim(version) : ''))];
   if (tier === 'micro' || tier === 'short-wide') return rows;
   const dim = (text: string): string[] => wrapLine(text, Math.max(1, width - 2)).map((row) => railed(rail, theme.dim(row)));
-  if (workspace) rows.push(...dim(`workspace  ${workspace}`));
+  // A path too long for the row loses its front, not a folder name cut in half across two rows.
+  const room = Math.max(2, width - 13);
+  if (workspace) rows.push(...dim(`workspace  ${workspace.length > room ? '…' + workspace.slice(1 - room) : workspace}`));
   if (tip?.gesture) rows.push(...dim(`tip  ${tip.gesture}${tip.detail ? '  ' + tip.detail : ''}`));
   return rows;
 }

@@ -761,6 +761,26 @@ def set_ui(name):
     return name
 
 
+# --- committing each finished turn ------------------------------------------
+#
+# Off by default: it writes into the user's repository. Read from disk when a
+# turn ends, so flipping it in Settings needs no restart.
+AUTOCOMMIT_FILE = INSTALL_DIR / ".tmt_autocommit"
+
+
+def read_saved_autocommit():
+    """True when Settings has Auto Commit on. Never raises."""
+    try:
+        return AUTOCOMMIT_FILE.read_text(encoding="utf-8").strip().lower() == "on"
+    except (OSError, ValueError):
+        return False
+
+
+def set_autocommit(on):
+    """Persist the setting. A failed write raises."""
+    AUTOCOMMIT_FILE.write_text("on\n" if on else "off\n", encoding="utf-8")
+
+
 # --- clicking to place the caret --------------------------------------------
 #
 # "on" lets the TypeScript front end move the input caret to where the mouse is

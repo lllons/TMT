@@ -27,7 +27,7 @@ const CSI_LIMIT = 32;
 const CONTROL_KEYS: Record<string, EditKey> = {
   '\r': 'enter', '\n': 'enter', '\t': 'tab',
   '\x7f': 'backspace', '\b': 'backspace',
-  '\x03': 'ctrl-c', '\x04': 'eof',
+  '\x03': 'ctrl-c', '\x04': 'eof', '\x1a': 'undo',
   '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
   '\x15': 'clear', '\x17': 'delete-word',
 };

@@ -64,6 +64,7 @@ export interface Settings {
   model_label?: string;
   configured?: boolean;
   version?: string;
+  commands?: { name: string; description?: string }[];
 }
 
 export type BackendEvent =

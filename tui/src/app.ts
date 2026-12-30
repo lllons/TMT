@@ -4,6 +4,8 @@
 // backend.
 
 import { spawn } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement, type ComponentType } from 'react';
 import { Backend, type BackendOptions } from './backend.js';
 import {
@@ -109,6 +111,8 @@ class App {
   private backend!: Backend;
   private readonly style: Style;
   private readonly theme: Theme;
+  private commands: string[] = [];
+  private workspace = '.';
   private readonly color: boolean;
   private resolve: (code: number) => void = () => {};
   // 'working' from a submit until the next prompt, a turn or a slash command alike.
@@ -227,8 +231,25 @@ class App {
     else this.options.stderr.write(lines.join('\n') + '\n');
   }
 
+  /** Tab in the box: a slash command, or a path under the workspace after `@`. */
+  private complete(word: string): string[] {
+    if (word.startsWith('/')) return this.commands.filter((name) => name.startsWith(word));
+    const path = word.slice(1);
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    const stem = path.slice(dir.length).toLowerCase();
+    try {
+      return readdirSync(join(this.workspace, dir), { withFileTypes: true })
+        .filter((entry) => entry.name.toLowerCase().startsWith(stem) && (stem.startsWith('.') || !entry.name.startsWith('.')))
+        .map((entry) => `@${dir}${entry.name}${entry.isDirectory() ? '/' : ''}`)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
   private handle(item: Item): void | Promise<void> {
     if (item.type === 'lost') return this.lost(item.reason);
+    if ((item.type === 'ready' || item.type === 'settings') && item.commands) this.commands = item.commands.map((command) => command.name);
     const screen = this.screen;
     if (!screen) {
       // Before `ready` there is nothing to draw on, and nothing else can come first.
@@ -346,7 +367,9 @@ class App {
         this.replyText = '';
         screen.setReply('');
         const text = item.text ?? '';
-        if (text.trim()) this.block(Answer, { text });
+        // A failure the backend words as an answer (`OpenRouter error — HTTP 429 …`) is drawn as the error it is.
+        if (/^[\w .]{1,30} error — /.test(text)) this.block(Notice, { kind: 'error', text });
+        else if (text.trim()) this.block(Answer, { text });
         else this.commitRendered(item.rows);
         return;
       }
@@ -398,6 +421,8 @@ class App {
     const { stdin, stdout } = this.options;
     const screen = createInkSessionScreen({ stdin, stdout, mouseCaret: ready.mouse === 'on', color: this.color, truecolor: this.theme.truecolor });
     this.screen = screen;
+    this.workspace = ready.workspace ?? '.';
+    screen.setCompleter((word) => this.complete(word));
     this.version = ready.version ?? '';
     // Starting counts as busy: a line typed before the first prompt waits for it.
     screen.setBusy(true);
@@ -592,7 +617,7 @@ class App {
     } else {
       this.commitRendered(event.rows);
     }
-    void this.whileAsking(WAITING_FOR_APPROVAL, () => this.ask(approvalHint(choices, sentence), undefined, 'esc refuses · ctrl-c interrupts')).then((answer) => {
+    void this.whileAsking(WAITING_FOR_APPROVAL, () => this.ask(approvalHint(choices, sentence), choices.map(({ key }) => key), 'esc refuses · ctrl-c interrupts', true)).then((answer) => {
       if (!answer) return;
       const reply = approvalAnswer(answer.line, choices);
       this.answered(approvalEcho(reply, choices));
@@ -656,10 +681,10 @@ class App {
   }
 
   /** One question in the box. null when an interrupt took it back or the session is over. */
-  private async ask(hint: string | undefined, keys?: string[], footer?: string): Promise<{ line: string | null } | null> {
+  private async ask(hint: string | undefined, keys?: string[], footer?: string, guard = false): Promise<{ line: string | null } | null> {
     const slot = { abandoned: false };
     this.openAsk = slot;
-    const line = await this.screen!.ask({ hint, keys, footer });
+    const line = await this.screen!.ask({ hint, keys, footer, guard });
     if (this.openAsk === slot) this.openAsk = null;
     return slot.abandoned || this.finished ? null : { line };
   }
@@ -678,7 +703,9 @@ class App {
     if (/verif/i.test(label)) return 'Verifying the changes';
     if (/final/i.test(label)) return 'Finalizing the answer';
     if (!this.turn) return 'Working';
-    return this.replyText ? 'Writing the reply' : 'Thinking';
+    if (this.replyText) return 'Writing the reply';
+    // The action the model is still writing (`Write File`): more than "Thinking" while a long file streams.
+    return this.status?.state === 'working' && /^(Write|Append|Patch|Replace)/.test(label) ? label : 'Thinking';
   }
 
   /** The status row above the box: what is happening, with the turn's clock and its tokens. */

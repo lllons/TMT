@@ -66,7 +66,7 @@ export function commandLines(event: Of<'command'>, style: Style): string[] {
 }
 
 /**
- * What the box says while an approval is open: `Press y, a or n then Enter`,
+ * What the box says while an approval is open: `Press y, a or n`,
  * short enough that it is never cut. The choices say what each key does, in
  * the dialog above the box.
  */
@@ -74,7 +74,7 @@ export function approvalHint(choices: Choice[], fallback = ''): string {
   const keys = choices.map((choice) => choice.key).filter(Boolean);
   if (keys.length === 0) return fallback || 'Type your answer, then Enter';
   const list = keys.length === 1 ? keys[0]! : `${keys.slice(0, -1).join(', ')} or ${keys[keys.length - 1]}`;
-  return `Press ${list} then Enter`;
+  return `Press ${list}`;
 }
 
 /** The same for a question, which takes one key and no Enter: `1-2, Esc to skip`. */

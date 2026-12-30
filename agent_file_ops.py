@@ -52,6 +52,26 @@ def workspace():
     return agent_config.ROOT_DIR
 
 
+def _ignored_dirs(root):
+    """(anywhere, rooted): the folders `root/.gitignore` names, to be pruned too.
+
+    shortcut: plain names and paths from the root file only -- no wildcards, `!`
+    or nested .gitignore. Ask git when a project needs those.
+    """
+    anywhere, rooted = set(), set()
+    try:
+        lines = (root / ".gitignore").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return anywhere, rooted
+    for line in lines:
+        line = line.strip()
+        if not line or line[0] in "#!" or any(c in line for c in "*?["):
+            continue
+        name = line.rstrip("/")
+        (rooted if "/" in name else anywhere).add(name.lstrip("/"))
+    return anywhere, rooted
+
+
 def iter_workspace_entries(root=None, limit=WORKSPACE_MAX_SCAN, include_dirs=False):
     """Yield (relative, absolute) for workspace entries, pruning machinery.
 
@@ -71,10 +91,15 @@ def iter_workspace_entries(root=None, limit=WORKSPACE_MAX_SCAN, include_dirs=Fal
     """
     root = Path(root or workspace())
     scanned = 0
+    anywhere, rooted = _ignored_dirs(root)
+    anywhere |= WORKSPACE_SKIP
     for current, dirnames, filenames in os.walk(root):
         # Pruned in place, before anything below is yielded, so a node_modules
         # or a .git is never descended into and never named.
-        dirnames[:] = sorted(d for d in dirnames if d not in WORKSPACE_SKIP)
+        under = os.path.relpath(current, root).replace("\\", "/")
+        under = "" if under == "." else under + "/"
+        dirnames[:] = sorted(d for d in dirnames
+                             if d not in anywhere and under + d not in rooted)
         names = list(dirnames) if include_dirs else []
         names += sorted(filenames)
         for name in names:

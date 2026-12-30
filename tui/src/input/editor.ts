@@ -46,7 +46,7 @@ const WORD_BREAK = /[ \t]/;
 
 export type EditKey =
   | 'enter' | 'escape' | 'backspace' | 'delete' | 'left' | 'right' | 'home' | 'end'
-  | 'clear' | 'delete-word' | 'eof' | 'tab' | 'up' | 'down' | 'ctrl-c';
+  | 'clear' | 'delete-word' | 'eof' | 'undo' | 'tab' | 'up' | 'down' | 'ctrl-c';
 
 export type EditOutcome = 'continue' | 'submit' | 'cancel' | 'end';
 

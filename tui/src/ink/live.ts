@@ -146,13 +146,25 @@ export function noteRows(notes: Note[], limit: number, width: number, theme: The
   });
 }
 
+/** The reply from the last blank line outside a fence that keeps `lines` lines: only that is rendered per chunk. */
+function replyTail(reply: string, lines: number): string {
+  const all = reply.split('\n');
+  let fenced = false;
+  let start = 0;
+  for (let at = 0; at < all.length - lines; at += 1) {
+    if (/^\s*(```|~~~)/.test(all[at]!)) fenced = !fenced;
+    else if (!fenced && all[at]!.trim() === '') start = at + 1;
+  }
+  return all.slice(start).join('\n');
+}
+
 /**
  * The reply as it arrives: its markdown on a heavy lime rail, the last
  * `visible` rows of it. The rail turns green when the answer is committed.
  */
 export function replyRows(reply: string, visible: number, width: number, theme: Theme): string[] {
   const cell = theme.working(RAIL.heavy);
-  return renderMarkdown(reply, theme, Math.max(1, width - 2)).slice(-Math.max(1, visible)).map((row) => railed(cell, row));
+  return renderMarkdown(replyTail(reply, visible * 2), theme, Math.max(1, width - 2)).slice(-Math.max(1, visible)).map((row) => railed(cell, row));
 }
 
 export interface FooterState {
