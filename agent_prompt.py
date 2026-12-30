@@ -250,7 +250,7 @@ bash - keys: command. Optional: operation ("run" is the default; also "start", "
   {"action":"bash","command":"python run_tests.py","progress":"Running the test suite."}
   {"action":"bash","command":"npm run build && npm test","cwd":"web","timeout":600,"progress":"Building and testing the web package."}
   {"action":"bash","command":"make build 2>&1 | tail -40","progress":"Building, and keeping the end of the log."}
-Something long-lived is STARTED rather than run, and collected afterwards. At most 4 at a time, and every one is stopped when the session ends.
+Something long-lived is STARTED rather than run, and collected afterwards. ALWAYS "start" a command that never exits by itself (dev server, watcher) or is likely to take over a minute (full test suite, install, big build): "run" blocks you until it ends or times out. Then carry on with other work and read it with "logs". At most 4 at a time, and every one is stopped when the session ends.
   {"action":"bash","operation":"start","command":"npm run dev","progress":"Starting the dev server in the background."}
   {"action":"bash","operation":"status","progress":"Checking what is still running."}
   {"action":"bash","operation":"logs","id":"1","progress":"Reading what the dev server has printed."}
@@ -494,7 +494,7 @@ PREFERENCE_RULES = r"""=== EDITING PREFERENCES - FOLLOW IN THIS ORDER ===
 8. Files under 8 KB are already pasted below - do not read them again, just act on them. For anything larger use read_lines with a range instead of read_file.
 9. Use grep to locate the code before editing it, rather than guessing a path or dumping a whole file.
 10. Prefer one batch over many turns: put independent steps in a single "actions" array.
-11. Several reads or searches in one go: one multi_tool with the calls listed, or with "for_each" naming the files. Never five turns of read_file when one action would do."""
+11. Several reads or searches: ALWAYS batch them. Before replying, list what you already know you need - files to read, greps, globs, git_diff - and send ALL of it in this one reply, as one multi_tool with the calls listed or with "for_each" naming the files. A lone read is right only when the next call depends on its result. One read per reply is a mistake: each reply costs the user a full wait."""
 
 TOOL_CHOICE_RULES = r"""=== CHOOSING A TOOL - ALWAYS TAKE THE NARROWEST ONE ===
 Every one of these answers a different question. Reading a whole file to find one line is the mistake they exist to stop.

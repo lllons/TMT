@@ -42,6 +42,8 @@ own, because reading a program's output for the word "failed" is the rule
 that once called a green test run a failure.
 """
 
+import itertools
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import agent_file_ops
@@ -483,6 +485,11 @@ def render(obj, calls, results, notes, raised):
     return "\n".join(lines) + "\n\n" + "\n\n".join(blocks)
 
 
+def _is_read(call):
+    from agent_actions import READ_ONLY_ACTIONS
+    return call.get("action") in READ_ONLY_ACTIONS
+
+
 def run(obj, context=None, dispatch=None, refuse=None):
     """Run every call in `obj` and return one result text. Never raises for
     a call's own failure; always re-raises a cancellation.
@@ -513,6 +520,7 @@ def run(obj, context=None, dispatch=None, refuse=None):
     calls, notes, refusal = expand(obj)
     if refusal:
         return refusal
+    together = dispatch is None  # an injected dispatch keeps its one-at-a-time order
     if dispatch is None:
         import agent_actions
         dispatch = lambda call: agent_actions.execute_action(call, context)
@@ -520,9 +528,10 @@ def run(obj, context=None, dispatch=None, refuse=None):
     ran = []
     obj[RAN_KEY] = ran
     results, raised = [], 0
-    for call in calls:
+
+    def one(call):
         try:
-            result = str(dispatch(call))
+            return str(dispatch(call)), 0
         except Exception as error:
             # A cancellation is the agent stopping, not a call failing, and
             # the whole of the kill guarantee is that no further call runs
@@ -530,10 +539,21 @@ def run(obj, context=None, dispatch=None, refuse=None):
             # failure and the calls after it still run.
             if cancelled is not None and isinstance(error, cancelled):
                 raise
-            result = _RAISED % (type(error).__name__, error)
-            raised += 1
-        ran.append((call, result))
-        results.append(result)
+            return _RAISED % (type(error).__name__, error), 1
+
+    # Neighbouring read-only calls run together; anything else runs alone, so
+    # a write is still a barrier between the reads before and after it.
+    for reads, group in itertools.groupby(calls, _is_read):
+        group = list(group)
+        if together and reads and len(group) > 1:
+            with ThreadPoolExecutor(min(8, len(group))) as pool:
+                outcomes = list(pool.map(one, group))
+        else:
+            outcomes = map(one, group)
+        for call, (result, failed) in zip(group, outcomes):
+            ran.append((call, result))
+            results.append(result)
+            raised += failed
     return render(obj, calls, results, notes, raised)
 
 
