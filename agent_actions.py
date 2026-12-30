@@ -2578,6 +2578,8 @@ def action_event(action, obj, result):
     # What ran and what changed, for a front end that shows it.
     if action == "bash" and text:
         detail["output"] = _clip_lines(text.splitlines(), tail=True)
+    elif action in ("grep", "glob") and text:
+        detail["output"] = _clip_lines(text.splitlines()[:8])
     elif action == "patch_file":
         detail["diff"] = _edit_diff(obj.get("search", ""), obj.get("replace", ""))
     elif action in ("replace_lines", "write_file", "append_file"):
