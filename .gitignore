@@ -37,6 +37,7 @@ DESIGN_PRINCIPLES.md
 # places the caret on a click. Per-install choices, like the line above.
 .tmt_ui
 .tmt_mouse
+.tmt_autocommit
 # Which look the TypeScript front end draws (tmt or claude). A per-install
 # choice, like the two lines above.
 .tmt_ui_theme

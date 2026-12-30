@@ -182,6 +182,8 @@ SETTINGS_ITEMS = (
     # than into TMT's own directory, which is true of nothing else in here.
     ("projectcontext", "Project Context",
      "Keep TMT_Context/notes.md and progress.md in each project"),
+    ("autocommit", "Auto Commit",
+     "Commit the files each finished task changed"),
     # The third switch, drawn the same way. Its detail names both values
     # because there is no screen behind it to explain them: Enter flips it, so
     # the row has to say what it is flipping between.
@@ -2246,6 +2248,20 @@ def toggle_ui():
     return ui_text()
 
 
+def autocommit_text():
+    """"ON" or "OFF" for Auto Commit, read from disk each time."""
+    return "ON" if agent_config.read_saved_autocommit() else "OFF"
+
+
+def toggle_autocommit():
+    """Flip Auto Commit and return what it now says. Never raises."""
+    try:
+        agent_config.set_autocommit(not agent_config.read_saved_autocommit())
+    except Exception:
+        pass
+    return autocommit_text()
+
+
 def mouse_text():
     """"ON" or "OFF" for click-to-place-caret, read from disk each time."""
     try:
@@ -2321,6 +2337,8 @@ def _settings_suffix(entry):
         return "  " + auto_update_text()
     if entry == "projectcontext":
         return "  " + project_context_text()
+    if entry == "autocommit":
+        return "  " + autocommit_text()
     if entry == "protocol":
         return "  " + protocol_text()
     if entry == "ui":
@@ -5275,6 +5293,8 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
                 # rebuilt on the next pass of `_drive`, which re-reads the
                 # setting, so the row shows the new value immediately.
                 toggle_auto_update()
+            elif entry == "autocommit":
+                toggle_autocommit()
             elif entry == "protocol":
                 # The third switch, toggled in place for the same reason as
                 # the other two: there is no screen behind it, and the row

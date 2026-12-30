@@ -2519,7 +2519,7 @@ def _session_loop(root, ci=None):
         # those are the turns somebody most wants back.
         saved = checkpoints.commit()
         # Opt-in: a turn that finished its work is committed, its files only.
-        if saved and not turn_state.get("outcome") and os.environ.get("TMT_AUTOCOMMIT") == "1":
+        if saved and not turn_state.get("outcome") and agent_config.read_saved_autocommit():
             changed = agent_checkpoint.plan(saved, checkpoints.root).touches()
             if changed and agent_git.commit_paths(changed, task, checkpoints.root or agent_config.ROOT_DIR):
                 console.print(f"[dim]Committed {len(changed)} file(s).[/dim]")
