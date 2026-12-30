@@ -1,5 +1,6 @@
 """Action dispatch and conversation-context helpers."""
 
+import difflib
 import re
 from collections import Counter
 
@@ -2454,6 +2455,22 @@ def _describe(action, obj, result):
     return ACTION_LABELS.get(action, action)
 
 
+# What a row may carry of a command's output or an edit's lines.
+_SHOWN_LINES, _SHOWN_WIDTH = 40, 400
+
+
+def _clip_lines(lines, tail=False):
+    kept = lines[-_SHOWN_LINES:] if tail else lines[:_SHOWN_LINES]
+    return "\n".join(line[:_SHOWN_WIDTH] for line in kept)
+
+
+def _edit_diff(old, new):
+    """`-`/`+`/context lines for an edit, from the text the action carried."""
+    rows = list(difflib.unified_diff(str(old).splitlines(), str(new).splitlines(),
+                                     lineterm="", n=1))
+    return _clip_lines([row for row in rows[2:] if not row.startswith("@@")])
+
+
 def action_event(action, obj, result):
     """One AgentEvent describing an action that has already run, or None.
 
@@ -2557,6 +2574,16 @@ def action_event(action, obj, result):
     paths = _paths_named(action, obj)
     if paths:
         detail["paths"] = paths
+
+    # What ran and what changed, for a front end that shows it.
+    if action == "bash" and text:
+        detail["output"] = _clip_lines(text.splitlines(), tail=True)
+    elif action in ("grep", "glob") and text:
+        detail["output"] = _clip_lines(text.splitlines()[:8])
+    elif action == "patch_file":
+        detail["diff"] = _edit_diff(obj.get("search", ""), obj.get("replace", ""))
+    elif action in ("replace_lines", "write_file", "append_file"):
+        detail["diff"] = _edit_diff("", obj.get("content", ""))
 
     return agent_ui.AgentEvent.make(kind, _describe(action, obj, result), **detail)
 

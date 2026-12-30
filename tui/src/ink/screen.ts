@@ -60,6 +60,8 @@ export interface AskOptions {
    * in the box). Without keys (or an empty list) the question takes a line.
    */
   keys?: string[];
+  /** Keep line mode when a draft was being typed, so a key already on its way answers nothing. */
+  guard?: boolean;
   /** What the footer under the box says while the question is open. */
   footer?: string;
   /**
@@ -113,6 +115,8 @@ export interface SessionScreen {
    * of them typed answers it at once (no Enter).
    */
   ask(options?: AskOptions): Promise<string | null>;
+  /** What Tab offers for the word before the caret (`/he`, `@src/a`): whole replacements for it. */
+  setCompleter(completer: (word: string) => string[]): void;
   /** Lines waiting for the turn to end, oldest first. */
   queued(): string[];
   /** Hand the terminal to someone else (a delegated Python screen), and take it back. */
@@ -157,6 +161,15 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
   const submitHandlers = new Set<(line: string) => void>();
   const interruptHandlers = new Set<(key: InterruptKey) => void>();
   const queue: { line: string; shown: string }[] = [];
+  // Submitted lines, oldest first; `back` counts up from the newest, 0 being the line being written.
+  const history: { value: string; pastes: string[] }[] = [];
+  let back = 0;
+  // Ctrl-Z showed what would be undone: the next one, with nothing between, does it.
+  let undoShown = false;
+  let written = { value: '', pastes: [] as string[] };
+  let completer: (word: string) => string[] = () => [];
+  // Tabbing on: the matches, and the box as the last Tab left it.
+  let cycle: { head: string; tail: string; matches: string[]; at: number; value: string } | null = null;
   const commits: string[] = [];
   let reply = '';
   let status = '';
@@ -177,6 +190,7 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     hint: string;
     footer: string;
     keys: string[];
+    guard: boolean;
     bare: boolean;
     draft: { value: string; cursor: number; pastes: string[]; placeholderVisible: boolean };
     resolve: (line: string | null) => void;
@@ -231,12 +245,45 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
     for (const handler of [...submitHandlers]) handler(line);
   }
 
+  /** Up (1) and down (-1) through what was submitted; the unsent line waits at the bottom. */
+  function recall(step: number): void {
+    const next = back + step;
+    if (next < 0 || next > history.length) return;
+    if (back === 0) written = { value: editor.value, pastes: editor.pastes };
+    back = next;
+    const entry = back === 0 ? written : history[history.length - back]!;
+    editor.value = entry.value;
+    editor.pastes = [...entry.pastes];
+    editor.cursor = entry.value.length;
+    if (entry.value) editor.placeholderVisible = false;
+  }
+
+  /** Tab: the first match for the word before the caret, then the next on each press. */
+  function complete(): void {
+    if (!cycle || cycle.value !== editor.value) {
+      const head = editor.value.slice(0, editor.cursor);
+      const word = /^\/\S*$|(?<=^|\s)@\S*$/.exec(head)?.[0];
+      const matches = word ? completer(word) : [];
+      if (!word || matches.length === 0) return;
+      cycle = { head: head.slice(0, -word.length), tail: editor.value.slice(editor.cursor), matches, at: -1, value: '' };
+    }
+    cycle.at = (cycle.at + 1) % cycle.matches.length;
+    const head = cycle.head + cycle.matches[cycle.at]!;
+    cycle.value = editor.value = head + cycle.tail;
+    editor.cursor = head.length;
+    // A directory, or the only match, is settled: the next Tab starts from what is there.
+    if (cycle.matches.length === 1) cycle = null;
+  }
+
   function submit(): void {
     const line = editor.expanded();
     const shown = editor.value;
+    if (!asking && line.trim()) history.push({ value: shown, pastes: [...editor.pastes] });
+    if (!asking) back = 0;
     editor.reset();
     // A one-key question has no use for Enter.
-    if (asking?.keys.length) return;
+    // For an approval, Enter is the refusal it always was.
+    if (asking?.keys.length) return asking.guard ? closeAsk('') : undefined;
     // The answer to an open question, even an empty one, and not a task.
     if (asking) return closeAsk(line);
     if (!line.trim()) return;
@@ -261,11 +308,14 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
   }
 
   function handle(event: KeyEvent): void {
+    if (event.kind === 'text' || event.kind === 'paste') undoShown = false;
     switch (event.kind) {
       case 'text': {
         // A one-key question: the first offered key typed is the answer.
         if (asking?.keys.length) {
-          const typed = [...event.text].find((char) => asking!.keys.includes(char));
+          // An approval takes one keypress on its own: a burst that happens to hold a key approves nothing.
+          const typed = asking.guard ? asking.keys.find((key) => key === event.text.toLowerCase())
+            : [...event.text].find((char) => asking!.keys.includes(char));
           if (typed !== undefined) closeAsk(typed);
           return;
         }
@@ -286,7 +336,18 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
         break;
     }
     const { key } = event;
+    const confirm = undoShown;
+    undoShown = false;
+    if (key === 'undo') {
+      if (busy || asking || editor.value) return;
+      undoShown = !confirm;
+      return emitSubmit(confirm ? '/undo confirm' : '/undo');
+    }
     if (key === 'enter') return submit();
+    // Up on an empty box takes the last queued line back, to edit it or drop it (Ctrl-C).
+    if (!asking && key === 'up' && !editor.value && queue.length > 0) return editor.insert(queue.pop()!.line, true);
+    if (!asking && (key === 'up' || key === 'down')) return recall(key === 'up' ? 1 : -1);
+    if (!asking && key === 'tab') return complete();
     if (key === 'escape' && asking) return closeAsk(null);
     // Esc stops a running turn, as the footer says, when there is no line for it to clear.
     if (key === 'escape' && busy && !editor.value) {
@@ -487,10 +548,13 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
         : { value: editor.value, cursor: editor.cursor, pastes: editor.pastes, placeholderVisible: editor.placeholderVisible };
       editor.reset();
       return new Promise((resolve) => {
-        asking = { hint: plain(askOptions.hint ?? ''), footer: plain(askOptions.footer ?? ''), keys: askOptions.keys ?? [], bare: askOptions.bare === true, draft, resolve };
+        asking = { hint: plain(askOptions.hint ?? ''), footer: plain(askOptions.footer ?? ''), keys: askOptions.guard && draft.value !== '' ? [] : askOptions.keys ?? [], guard: askOptions.guard === true, bare: askOptions.bare === true, draft, resolve };
         previous?.resolve(null);
         schedule();
       });
+    },
+    setCompleter(value) {
+      completer = value;
     },
     queued() {
       return queue.map((entry) => entry.line);

@@ -350,7 +350,7 @@ describe('approvals and questions', () => {
       { on: { type: 'submit', text: 'delete it' }, send: [TASK('delete it'), { type: 'turn_start', task: 'delete it' }, approval(1)] },
       { on: { type: 'approval_reply', id: 1, answer: 'a' }, send: [approval(2)] },
       { on: { type: 'approval_reply', id: 2, answer: 'n' }, send: [approval(3)] },
-      { on: { type: 'approval_reply', id: 3, answer: 'maybe' }, send: [approval(4)] },
+      { on: { type: 'approval_reply', id: 3, answer: 'n' }, send: [approval(4)] },
       { on: { type: 'approval_reply', id: 4, answer: 'n' }, send: [approval(5)] },
       { on: { type: 'approval_reply', id: 5, answer: 'y' }, send: [
         { type: 'final', text: 'done' }, { type: 'turn_end', task: 'delete it', answer: 'done', outcome: '', suggestion: '' }, prompt('next'),
@@ -367,19 +367,20 @@ describe('approvals and questions', () => {
     expect(run.shows('┃ a  Allow `rm` from now on')).toBe(true);
     expect(run.shows('┃ n  Refuse')).toBe(true);
     expect(run.shows('Type y, a or n and Enter')).toBe(false);
-    expect(run.view().some((row) => row === '▌ Press y, a or n then Enter')).toBe(true);
+    expect(run.view().some((row) => row === '▌ Press y, a or n')).toBe(true);
     // Each line is the answer to the open question: none is queued or submitted.
-    await run.enter(' A ');
+    run.term.type('A');
     await run.showing('rm notes2.txt');
     await run.enter('');
     await run.showing('rm notes3.txt');
-    await run.enter('maybe');
+    run.term.type('maybe'); // a burst answers nothing, and Enter then refuses
+    await run.enter('');
     await run.showing('rm notes4.txt');
     run.term.type('\x1b');
     await run.showing('rm notes5.txt');
-    await run.enter('Y');
+    run.term.type('Y');
     await run.showing('done');
-    expect(run.sent('approval_reply').map((message) => [message.id, message.answer])).toEqual([[1, 'a'], [2, 'n'], [3, 'maybe'], [4, 'n'], [5, 'y']]);
+    expect(run.sent('approval_reply').map((message) => [message.id, message.answer])).toEqual([[1, 'a'], [2, 'n'], [3, 'n'], [4, 'n'], [5, 'y']]);
     // What was chosen is echoed under the dialog.
     expect(run.rows().filter((row) => /^┃ (Always allowed|Allowed once|Allowed|Refused)$/.test(row))).toEqual(
       ['┃ Always allowed', '┃ Refused', '┃ Refused', '┃ Refused', '┃ Allowed once']);
@@ -844,11 +845,11 @@ describe('an approval or a question in the box', () => {
     ], { columns: 80, rows: 30 });
     await run.showing('Describe your first task');
     await run.enter('rm it');
-    await run.showing('Press y, a or n then Enter');
+    await run.showing('Press y, a or n');
     // The box row is short and whole: no ellipsis. The dialog is a heavy rule, a railed title, the question
     // indented and the choices; the backend's long sentence says what the choices say, and is not printed.
     const box = run.view().find(isField)!;
-    expect(box).toBe('▌ Press y, a or n then Enter');
+    expect(box).toBe('▌ Press y, a or n');
     expect(box).not.toContain('…');
     const rows = run.rows();
     const title = rows.findIndex((row) => row === '┃ Run this command?');
@@ -871,7 +872,7 @@ describe('an approval or a question in the box', () => {
     expect(run.view().find(isField)).toBe('▌ y / n, Esc to skip');
     run.term.type('n');
     await run.until(() => run.count('rm notes.txt') === 2, 'the last approval');
-    expect(run.view().find(isField)).toBe('▌ Press y, a or n then Enter');
+    expect(run.view().find(isField)).toBe('▌ Press y, a or n');
     await run.enter('y');
     await run.showing('ok');
     expect(run.sent('approval_reply').map((message) => message.answer)).toEqual(['n', 'y']);
@@ -896,7 +897,7 @@ describe('an approval or a question in the box', () => {
     ]);
     await run.showing('Describe your first task');
     await run.enter('go');
-    await run.showing('Press y, a or n then Enter');
+    await run.showing('Press y, a or n');
     // Nothing of the reply is on the screen, above or below the question.
     expect(run.shows('I read the project layout')).toBe(false);
     expect(run.shows('then wrote the notes file')).toBe(false);
