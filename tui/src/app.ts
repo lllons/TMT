@@ -701,7 +701,9 @@ class App {
     if (/verif/i.test(label)) return 'Verifying the changes';
     if (/final/i.test(label)) return 'Finalizing the answer';
     if (!this.turn) return 'Working';
-    return this.replyText ? 'Writing the reply' : 'Thinking';
+    if (this.replyText) return 'Writing the reply';
+    // The action the model is still writing (`Write File`): more than "Thinking" while a long file streams.
+    return this.status?.state === 'working' && label ? label : 'Thinking';
   }
 
   /** The status row above the box: what is happening, with the turn's clock and its tokens. */
