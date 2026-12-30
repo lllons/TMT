@@ -706,10 +706,10 @@ SETTLED_DWELL = 0.75
 # and the budget it measures itself against while a check really is out.
 #
 # With the setting off this is an honest bar rather than a decorative one:
-# nothing is being checked, the stage IS these 1.5 seconds, and elapsed
+# nothing is being checked, the stage IS these 0.8 seconds, and elapsed
 # against a duration TMT chose is a measurement. Long enough to read the
 # wordmark and see the bar move; short enough that nobody waits for it.
-LAUNCH_BAR_SECONDS = 1.5
+LAUNCH_BAR_SECONDS = 0.8
 
 # How wide the bar is drawn before a narrow window cuts it down. Half the
 # scaled wordmark, so it reads as belonging under it rather than as a second
@@ -884,7 +884,7 @@ def run_update_stage(state, stream=None, region=None, clock=None,
         # that did not happen, on the one screen whose whole job is to report
         # what is going on.
         #
-        # The dwell is the bar: with nothing to wait for, the 1.5 seconds it
+        # The dwell is the bar: with nothing to wait for, the 0.8 seconds it
         # takes to fill IS the stage, and it ends the moment the bar is full.
         state.advance(SKIPPED)
         _dwell(state, stream, region, clock, LAUNCH_BAR_SECONDS, key_reader)

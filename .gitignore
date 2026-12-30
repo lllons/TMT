@@ -22,6 +22,8 @@ dist/
 # ignored for the same reason: there is nothing to lock.
 node_modules/
 package-lock.json
+# ...except the TypeScript front end in tui/, which has real dependencies to lock.
+!tui/package-lock.json
 *.tgz
 
 # Working references and per-install choices, not source.
@@ -31,6 +33,14 @@ DESIGN_PRINCIPLES.md
 # How the model is asked to write its actions: tags or json. A per-install
 # choice beside the model and the effort level.
 .tmt_protocol
+# Which front end to start (python or typescript) and whether the TypeScript one
+# places the caret on a click. Per-install choices, like the line above.
+.tmt_ui
+.tmt_mouse
+.tmt_autocommit
+# Which look the TypeScript front end draws (tmt or claude). A per-install
+# choice, like the two lines above.
+.tmt_ui_theme
 # The commands the user has allowed or denied the bash tool, per workspace and
 # globally. TMT's own state, and per-machine: a rule one person approved on
 # their checkout is not a rule anyone else agreed to.
@@ -88,8 +98,15 @@ TMT_Context/
 # TMT is run on TMT this is the workspace -- and the same answer.
 .tmt_sandbox/
 
-# Working notes for the assistant. Per-checkout, not source.
-CLAUDE.local.md
+# The desktop app lives in app/ in this checkout only and must NEVER be staged,
+# committed or pushed from this repository (owner, 2026-10-22). It is also listed
+# in .git/info/exclude so the rule holds even if this line is edited.
+/app/
+
+# Working notes for the assistant. Per-checkout, not source. The wildcard also
+# covers renamed copies such as No_Need_To_load_Unless_Editing_Cli_CLAUDE.local.md
+# (renamed 2026-10-22 so it no longer auto-loads into every app agent).
+*CLAUDE.local.md
 
 # The publishing runbook: what the maintainer types to put this on npm, written
 # for one person on one machine. It names PATH entries, a local clone and an

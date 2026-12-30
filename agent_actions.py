@@ -1,8 +1,10 @@
 """Action dispatch and conversation-context helpers."""
 
+import difflib
 import re
 from collections import Counter
 
+import agent_config
 import agent_ui
 from agent_config import MUTATING_ACTIONS
 from agent_execution import RUNNERS, open_app
@@ -239,7 +241,11 @@ def _plan(context, obj):
     plan = _plan_state(context)
     operation = str(obj.get("operation", "")).strip().lower()
     if plan is None:
-        return _NO_PLAN_STATE % (operation or "plan")
+        text = _NO_PLAN_STATE % (operation or "plan")
+        if getattr(agent_config, "PROTOCOL", None) == "tags":
+            text = text.replace("in your final end_conversation.",
+                                "in your final answer.")
+        return text
     try:
         import agent_plan
     except Exception as error:
@@ -564,7 +570,8 @@ def _review(context, obj):
     if not answer:
         return "FAILED: %s" % review.fail("the reviewer produced no result")
     try:
-        result = agent_review.parse_result(answer, number=review.cycles + 1)
+        result = agent_review.parse_result(answer, number=review.cycles + 1,
+                                           **_plain_review_kwargs())
     except agent_review.ReviewError as error:
         # THE line that keeps section 15 honest. Text that does not validate
         # is not a review, whatever it claims about itself, and it leaves the
@@ -739,6 +746,13 @@ def _agent_id(obj):
     if isinstance(value, bool) or value is None:
         return ""
     return str(value).strip()
+
+
+def _plain_review_kwargs():
+    """`{"plain_text": True}` for `parse_result` when the reviewer speaks plain-text tags."""
+    if getattr(agent_config, "PROTOCOL", None) == "tags":
+        return {"plain_text": True}
+    return {}
 
 
 def _timeout(obj):
@@ -2080,6 +2094,13 @@ _MISSING_PROGRESS = (
     "reason for it. Put a one-sentence \"progress\" on the next action.]"
 )
 
+# The same reminder for the main agent under tags, where a sentence written
+# before an action IS its progress and nothing is "sent" as a key.
+_MISSING_PROGRESS_PLAIN = (
+    "\n[You wrote no sentence before that %s, so the user saw a tool run and "
+    "no reason for it. Write one sentence before the next action.]"
+)
+
 # The actions that ARE the thing being said, and so need nothing said about
 # them. Kept beside the reminder rather than inferred, so adding an action
 # cannot silently make it exempt.
@@ -2103,7 +2124,9 @@ def _said_something(obj):
     return False
 
 
-def build_result_message(action, result, obj=None):
+def build_result_message(action, result, obj=None, plain_text=False):
+    """What the model is handed after an action. ``plain_text`` is the main
+    agent under tags, whose final answer is plain text rather than an action."""
     result_str = str(result)
     if "SyntaxError" in result_str:
         return f"FAILED with SyntaxError: {result_str}\nOutput a corrected action that fixes the exact syntax error above."
@@ -2119,7 +2142,9 @@ def build_result_message(action, result, obj=None):
     # action.
     if "not found" in result_str.lower() and action in ("read_file", "patch_file", "read_lines", "copy_file"):
         return f"FAILED: {result_str}\nCheck the file path with list_files and retry."
-    if action in READ_ONLY_ACTIONS:
+    if action in READ_ONLY_ACTIONS and plain_text:
+        message = f"Result:\n{result_str}\nNow answer the user's question in plain text, using this data."
+    elif action in READ_ONLY_ACTIONS:
         message = f"Result:\n{result_str}\nNow output an end_conversation action that naturally answers the user's question using this data."
     else:
         message = f"Result: {result_str}"
@@ -2127,7 +2152,7 @@ def build_result_message(action, result, obj=None):
     # last thing read before the next action is written and never displaces
     # the correction a failed action needs.
     if action not in _SPEAKS_FOR_ITSELF and not _said_something(obj):
-        message += _MISSING_PROGRESS % action
+        message += (_MISSING_PROGRESS_PLAIN if plain_text else _MISSING_PROGRESS) % action
     return message
 
 ACTION_LABELS = {action: action.replace("_", " ").title() for action in (
@@ -2430,6 +2455,22 @@ def _describe(action, obj, result):
     return ACTION_LABELS.get(action, action)
 
 
+# What a row may carry of a command's output or an edit's lines.
+_SHOWN_LINES, _SHOWN_WIDTH = 40, 400
+
+
+def _clip_lines(lines, tail=False):
+    kept = lines[-_SHOWN_LINES:] if tail else lines[:_SHOWN_LINES]
+    return "\n".join(line[:_SHOWN_WIDTH] for line in kept)
+
+
+def _edit_diff(old, new):
+    """`-`/`+`/context lines for an edit, from the text the action carried."""
+    rows = list(difflib.unified_diff(str(old).splitlines(), str(new).splitlines(),
+                                     lineterm="", n=1))
+    return _clip_lines([row for row in rows[2:] if not row.startswith("@@")])
+
+
 def action_event(action, obj, result):
     """One AgentEvent describing an action that has already run, or None.
 
@@ -2533,6 +2574,16 @@ def action_event(action, obj, result):
     paths = _paths_named(action, obj)
     if paths:
         detail["paths"] = paths
+
+    # What ran and what changed, for a front end that shows it.
+    if action == "bash" and text:
+        detail["output"] = _clip_lines(text.splitlines(), tail=True)
+    elif action in ("grep", "glob") and text:
+        detail["output"] = _clip_lines(text.splitlines()[:8])
+    elif action == "patch_file":
+        detail["diff"] = _edit_diff(obj.get("search", ""), obj.get("replace", ""))
+    elif action in ("replace_lines", "write_file", "append_file"):
+        detail["diff"] = _edit_diff("", obj.get("content", ""))
 
     return agent_ui.AgentEvent.make(kind, _describe(action, obj, result), **detail)
 

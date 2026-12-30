@@ -1,64 +1,32 @@
-"""First-launch setup: ask for the OpenRouter API key and remember it.
+"""First-launch setup: offer to take an API key, and let the user skip it.
 
-Shown only when no key is found in the environment or in the saved key file,
-and styled to match the THINKING animation and the progress bar: the same
-repeating red -> orange -> green cycle, the same block characters, and icons
-drawn from the live relay's symbol pool.
+Shown only when no provider is configured. It is drawn like the rest of TMT:
+the menu's wordmark (same size, same colour cycle), the same one-column margin
+and plain sentences, with no boxes, symbols or progress bar of its own.
 """
 
-import random
 import shutil
 import sys
 import threading
 
 import agent_config
-from agent_live_renderer import SYMBOL_POOL, encodable
+import agent_menu
+from agent_live_renderer import encodable
 from agent_ui import (
-    GRADIENT_TICK, _supports_color, cycle_bar, cycle_text, gradient_phase, safe_write,
+    GRADIENT_TICK, _supports_color, cycle_text, gradient_phase, safe_write,
 )
 
-KEY_URL = "https://openrouter.ai/keys"
 KEY_PREFIX = "sk-or-"
-MAX_ATTEMPTS = 3
-TITLE_MARGIN = "   "
+TITLE_MARGIN = " "
 SAVE_CURSOR = "\0337"
 RESTORE_CURSOR = "\0338"
 
-TITLE_ART = (
-    "████████╗ ███╗   ███╗ ████████╗",
-    "╚══██╔══╝ ████╗ ████║ ╚══██╔══╝",
-    "   ██║    ██╔████╔██║    ██║   ",
-    "   ██║    ██║╚██╔╝██║    ██║   ",
-    "   ██║    ██║ ╚═╝ ██║    ██║   ",
-    "   ╚═╝    ╚═╝     ╚═╝    ╚═╝   ",
-)
-
-ASCII_TITLE_ART = (
-    " ______  __       __  ______ ",
-    "|_    _||  \\     /  ||_    _|",
-    "  |  |  |   \\   /   |  |  |  ",
-    "  |  |  | |\\ \\_/ /| |  |  |  ",
-    "  |  |  | | \\___/ | |  |  |  ",
-    "  |__|  |_|       |_|  |__|  ",
-)
-
-# Icons for the panel gutter, in both a decorated and a plain flavour.
-PANEL_ICONS = ("◈", "◆", "◇", "✎", "⚑", "➤")
-ASCII_PANEL_ICONS = ("*", "+", "-", ">", "!", ">")
-BOX = {"tl": "╔", "tr": "╗", "bl": "╚", "br": "╝", "h": "═", "v": "║"}
-ASCII_BOX = {"tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|"}
-ASCII_SPARKLES = ("*", "+", ".", "o", "x", "^", "~", "=")
+ASCII_LOGO = tuple(row.replace("█", "#") for row in agent_menu.LOGO)
 
 
 def ascii_only(stream):
     """True when the terminal cannot render the decorated characters."""
-    sample = "".join(TITLE_ART) + "".join(PANEL_ICONS) + "".join(BOX.values())
-    return not encodable(stream, sample)
-
-
-def sparkles(count, stream, plain=False, phase=None):
-    pool = ASCII_SPARKLES if plain else SYMBOL_POOL
-    return cycle_text(" ".join(random.choice(pool) for _ in range(count)), stream, phase)
+    return not encodable(stream, "".join(agent_menu.LOGO) + "—")
 
 
 def clean_key(raw):
@@ -152,20 +120,14 @@ class TitleLoop:
 
 
 def run_setup(stream=None, ask=None, animate=True):
-    """Draw the setup screen and return the key the user typed, or ""."""
+    """Draw the setup screen; the key typed, None when skipped, "" when cancelled."""
     stream = sys.stdout if stream is None else stream
     ask = input if ask is None else ask
     plain = ascii_only(stream)
-    art = ASCII_TITLE_ART if plain else TITLE_ART
-    width = max(46, min(66, shutil.get_terminal_size((80, 24)).columns - 2))
-    box = ASCII_BOX if plain else BOX
-    icons = ASCII_PANEL_ICONS if plain else PANEL_ICONS
-    arrow, caret = (">", ">") if plain else ("➤", "▸")
-    tick, cross = ("OK", "x") if plain else ("✓", "✗")
-    # The em dash in the three sentences below is the only punctuation here a
-    # cp437 or ascii console cannot encode, so it takes a plain form like every
-    # other decorated character on this screen. A deliberate hyphen reads as a
-    # choice; a replacement mark reads as a bug.
+    art = ASCII_LOGO if plain else agent_menu.LOGO
+    # The em dash is the only punctuation here a cp437 or ascii console cannot
+    # encode, so it takes a plain form like every other decorated character. A
+    # deliberate hyphen reads as a choice; a replacement mark reads as a bug.
     dash = "-" if plain else "—"
     below = [0]
 
@@ -176,11 +138,9 @@ def run_setup(stream=None, ask=None, animate=True):
         thing between a fresh install and a usable TMT and nothing above it
         catches anything -- ensure_api_key has no try, TMT.main calls it bare,
         and the entry point is sys.exit(main()). A character the console could
-        not encode used to raise UnicodeEncodeError on the sixth row of the
-        welcome box, so the user got a traceback instead of the key prompt with
-        no way to enter a key and no way past it. Decoration must never end the
-        run; the ASCII vocabulary above is what keeps the words readable when
-        it degrades.
+        not encode used to raise UnicodeEncodeError, so the user got a
+        traceback instead of the key prompt with no way past it. Decoration
+        must never end the run.
         """
         safe_write(stream, text + "\n")
         below[0] += 1
@@ -190,54 +150,49 @@ def run_setup(stream=None, ask=None, animate=True):
         safe_write(stream, cycle_text(TITLE_MARGIN + line, stream) + "\n")
     below[0] = 0                       # count lines below the title from here
 
-    say(TITLE_MARGIN + sparkles(12, stream, plain))
     say()
-    say(cycle_text(box["tl"] + box["h"] * (width - 2) + box["tr"], stream))
-    for icon, text in (
-        (icons[0], "W E L C O M E   T O   T M T"),
-        (icons[1], "No OpenRouter API key found on this machine."),
-        (icons[2], f"Get one free at  {KEY_URL}"),
-        (icons[3], f"It is saved to {agent_config.KEY_FILE.name} beside the code,"),
-        (" ", f"which is git-ignored {dash} it never travels with a push."),
-        (icons[4], "Or set OPENROUTER_API_KEY in your environment instead."),
-    ):
-        body = f"{icon}  {text}".ljust(width - 4)
-        say(cycle_text(box["v"], stream) + " " + body + " " + cycle_text(box["v"], stream))
-    say(cycle_text(box["bl"] + box["h"] * (width - 2) + box["br"], stream, gradient_phase() + 0.5))
+    say(" " + cycle_text("Welcome to TMT", stream))
+    say(" No model provider is set up yet.")
+    say(" Paste an API key to set one up now, or press Esc or Enter")
+    say(" to skip and choose one later in Settings.")
+    say(" A pasted key is saved beside the code,")
+    say(f" which is git-ignored {dash} it never travels with a push.")
     say()
 
     title = TitleLoop(stream, art)
     try:
-        for attempt in range(MAX_ATTEMPTS):
-            progress = 40 + attempt * 15
-            say(f"  {cycle_bar(progress, stream, plain=plain)} {progress:>3}% Waiting for your key...")
-            safe_write(stream, f"  {cycle_text(f'{arrow} paste key {caret}', stream)} ")
-            if animate:
-                title.start(below[0])
-            try:
-                key = clean_key(ask(""))
-            except (EOFError, KeyboardInterrupt):
-                title.stop()
-                say()
-                say(f"  {cross} Setup cancelled {dash} no key saved.")
-                return ""
+        safe_write(stream, " > ")
+        if animate:
+            title.start(below[0])
+        try:
+            key = clean_key((ask("") or "").replace(chr(27), ""))   # Esc, then Enter, skips
+        except (EOFError, KeyboardInterrupt):
             title.stop()
-            below[0] += 1              # the line the user just submitted
-            if not key:
-                say(f"  {cross} That was empty. Paste the key from {KEY_URL}.")
-                continue
-            if not key.startswith(KEY_PREFIX):
-                say(f"  {cross} Heads up: OpenRouter keys usually start with {KEY_PREFIX}. Using it anyway.")
             say()
-            say(f"  {cycle_bar(100, stream, plain=plain)} 100% Key saved!  {tick}")
-            say(f"  {sparkles(3, stream, plain)}  {mask_key(key, plain)} "
-                f"stored in {agent_config.KEY_FILE.name}  {sparkles(3, stream, plain, gradient_phase() + 0.5)}")
-            say()
-            return key
-        say(f"  {cross} No key entered after {MAX_ATTEMPTS} tries {dash} stopping here.")
-        return ""
+            say(f" Setup cancelled {dash} no key saved.")
+            return ""
+        title.stop()
+        below[0] += 1              # the line the user just submitted
+        if not key:
+            say(f" Skipped {dash} choose a model provider in Settings when you are ready.")
+            return None
+        if not key.startswith(KEY_PREFIX) and not _identified(key):
+            say(" Heads up: that does not look like a key TMT recognises. Using it anyway.")
+        say()
+        say(f" Key saved: {mask_key(key, plain)}, stored beside the code.")
+        say()
+        return key
     finally:
         title.stop()
+
+
+def _identified(key):
+    """The provider a pasted key belongs to, or "" (OpenRouter's own prefix counts as none)."""
+    try:
+        import agent_menu
+        return agent_menu.identify_provider(key)
+    except Exception:
+        return ""
 
 
 GIT_SETUP_TITLE = "TMT Git Contributor Setup"
@@ -299,11 +254,31 @@ def ensure_git_identity(stream=None, ask=None):
 
 
 def ensure_api_key(stream=None, ask=None, animate=True):
-    """True when a key is available, running first-launch setup if it is not."""
+    """True when TMT can start: a provider is configured, or the user skipped setup.
+
+    False only when setup was cancelled. A pasted key is filed under the
+    provider it identifies as; anything else goes where it always went, the
+    OpenRouter key file. Skipping leaves nothing configured, and every call to a
+    model then answers NO_PROVIDER.
+    """
     if agent_config.OPENROUTER_API_KEY:
         return True
+    try:
+        import agent_credentials
+        if agent_credentials.is_configured(agent_credentials.selected_provider()):
+            return True
+    except Exception:
+        pass
     key = run_setup(stream=stream, ask=ask, animate=animate)
+    if key is None:
+        return True
     if not key:
         return False
-    agent_config.save_api_key(key)
+    provider = _identified(key)
+    if provider and provider != "openrouter":
+        import agent_credentials
+        agent_credentials.set_credential(provider, key)
+        agent_credentials.set_provider(provider)
+    else:
+        agent_config.save_api_key(key)
     return True

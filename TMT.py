@@ -1,7 +1,7 @@
 """Command-line entry point for TMT, the CLI coding agent."""
 
 import argparse
-import shutil
+import inspect
 import sys
 from pathlib import Path
 
@@ -20,6 +20,7 @@ if _INSTALL_DIR in sys.path:
     sys.path.remove(_INSTALL_DIR)
 sys.path.insert(0, _INSTALL_DIR)
 
+import os
 import agent_config
 import agent_history
 import agent_images
@@ -61,12 +62,15 @@ from agent_ui import (
     wrap_lines,
 )
 import agent_checkpoint
+import agent_git
+import agent_ui
 import agent_ci
 import agent_commands
 import agent_context
 import agent_manager
 import agent_panel
 import agent_tips
+import agent_tsui
 from agent_session import Session
 from agent_live_renderer import LiveRelay
 from agent_setup import ensure_api_key, ensure_git_identity
@@ -130,6 +134,30 @@ def stream_handler(live_ui, relay, state, transcript=None, session=None):
     return handle
 
 
+def plain_text_in_force():
+    """Whether the main agent's replies are read as plain text: tags only."""
+    return (agent_protocol.normal(getattr(agent_config, "PROTOCOL", None))
+            == agent_protocol.TAGS)
+
+
+def _plain_kwargs(fn, plain):
+    """`{"plain_text": True}` when asked for and `fn` can take it, else nothing.
+
+    Nothing is passed under JSON, so that path calls `ask_model` exactly as it
+    always did; and a stand-in written against the older signature keeps
+    working rather than raising on a keyword it never heard of.
+    """
+    if not plain:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "plain_text" in params or any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return {"plain_text": True}
+    return {}
+
+
 # How many unusable replies in a row a question may absorb before it is given
 # up on. Unusable means the model produced nothing the loop could act on --
 # JSON that would not parse, an action that failed validation, arguments the
@@ -157,6 +185,11 @@ def _correction(kind, **fields):
 
     Read at call time: Settings can change the format between two questions.
     """
+    if plain_text_in_force():
+        # The main agent under tags is taught plain text, so it is corrected
+        # in plain text: no JSON, no "no prose", no old tags.
+        return agent_protocol.correction(kind, agent_config.PROTOCOL,
+                                         plain_text=True, **fields)
     return agent_protocol.correction(kind, agent_config.PROTOCOL, **fields)
 
 
@@ -183,6 +216,18 @@ _MESSAGE_SENT = ("That was shown to the user. It did NOT end the task and the "
                  "task is not finished: send_message never ends anything. "
                  "Carry on with the work, and use end_conversation only when "
                  "you have actually finished.")
+
+# The same, for the main agent under tags, whose final answer is plain text.
+_MESSAGE_SENT_PLAIN = ("That was shown to the user. It did NOT end the task and "
+                       "the task is not finished. Carry on with the work, and "
+                       "give your final answer, in plain text with no action, "
+                       "only when you have actually finished.")
+
+
+def _plain_result(plain):
+    """Keyword for `build_result_message`: nothing under JSON, so it is called as before."""
+    return {"plain_text": True} if plain else {}
+
 
 # What the USER is shown when a final answer is refused because the plan is
 # not finished. One line, naming the step being waited on, because the plan
@@ -1009,7 +1054,34 @@ def parse_args(argv=None):
              "should fix and check without pushing, and a push from an "
              "unattended run is the one action nobody can take back.",
     )
+    # The front end for THIS run only. Nothing is written: the saved choice is
+    # the Settings row, and this flag (like TMT_UI) is the way back to Python
+    # when the saved one cannot start. No default, so "not given" is None and
+    # the environment and the saved setting get their turn.
+    parser.add_argument(
+        "--ui", dest="ui", choices=agent_config.UIS, default=None,
+        help="the front end for this run: python (the default) or typescript. "
+             "Overrides the saved Settings choice and the TMT_UI environment "
+             "variable for one run.",
+    )
+    # Not for people. Set by the TypeScript front end when it starts this same
+    # program as its backend: JSON lines over stdin and stdout, no terminal.
+    parser.add_argument(
+        "--backend-stdio", dest="backend_stdio", action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    # Not for people either. Set by the TypeScript front end to run the Python
+    # startup screens (splash, menu, API key, git identity) on the real
+    # terminal, once at launch and again after `/back`. See `run_prelude`.
+    parser.add_argument(
+        "--tui-prelude", dest="tui_prelude", action="store_true",
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args(argv)
+    if args.tui_prelude and args.ci:
+        # Screens are exactly what a CI run must never draw, so the two do not
+        # combine: refused rather than one of them quietly winning.
+        parser.error("--tui-prelude cannot be combined with --ci.")
     words = list(args.words or [])
     if args.ci:
         # Every word is the task; the workspace comes from --dir or from where
@@ -1105,7 +1177,7 @@ def run_ci(args):
         # this is a statement of intent rather than a guard -- a pipeline that
         # rewrote its own agent mid-job would be a pipeline nobody could
         # reproduce.
-        if not agent_config.OPENROUTER_API_KEY:
+        if not agent_config.OPENROUTER_API_KEY and not agent_menu.provider_is_configured():
             print(agent_ci.NO_KEY, file=sys.stderr)
             return agent_ci.EXIT_USAGE
         run = agent_ci.Run(task=task, workspace=str(root), max_turns=turns,
@@ -1135,12 +1207,97 @@ def run_ci(args):
     return result.exit_code()
 
 
+def run_prelude(args):
+    """The Python startup screens on the real terminal, for the TypeScript UI.
+
+    `main` from the splash to just before `_session_loop`, run as a process of
+    its own so the front end can reuse these screens instead of porting them.
+    This process draws and reads the terminal itself (the front end has handed
+    it over), exactly as the Python UI does, and returns an exit code:
+
+        0   start the session: every screen was passed and the screen is clear.
+        10  the user chose Exit (the splash, the menu or the API key form, or
+            Ctrl-C on any of them). Nothing is started.
+        2   the workspace was refused (missing, a file, a filesystem root, the
+            home directory). The reason has been printed.
+        1   an unexpected error. The traceback is on stderr.
+
+    The workspace is settled but never asked about: the directory that already
+    holds files and has no git is the backend's question, put to the front end
+    as an `approval` event once the session starts, and this process has no
+    business asking it on a terminal the front end is about to take back.
+
+    It runs again on `/back`, in a new process each time. A successful update
+    inside `run_splash` restarts the process with the same argument list, which
+    carries `--tui-prelude` and so lands back here (see `agent_update.restart`).
+    """
+    try:
+        candidate = args.directory or default_workspace()
+        refusal = workspace_refusal(candidate)
+        if refusal:
+            console.print(f"[red]Not a usable workspace:[/red] {refusal}")
+            console.print("Run TMT from inside a project, or name one with --dir.")
+            return 2
+        root = set_workspace_root(candidate)
+        if run_splash() == "exit":
+            return 10
+        agent_config.refresh_model()
+        agent_config.refresh_effort()
+        agent_config.refresh_protocol()
+        agent_config.refresh_auto_update()
+        agent_config.refresh_project_context()
+        if run_startup(workspace=root) == "exit":
+            return 10
+        if not ensure_api_key():
+            return 10
+        ensure_git_identity()
+        clear_screen()
+        return 0
+    except KeyboardInterrupt:
+        # Ctrl-C on a startup screen means the user did not want to start, which
+        # is how `run_splash` already reads it.
+        return 10
+    except Exception:                   # noqa: BLE001 - reported, never raised
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     args = parse_args(argv)
     if getattr(args, "ci", False):
         # Before everything below, because everything below is for somebody
         # sitting in front of it.
         return run_ci(args)
+    if getattr(args, "backend_stdio", False):
+        # The TypeScript front end's backend. Before the workspace is resolved
+        # and before any screen, because this process must never draw or ask
+        # on the terminal: it speaks JSON lines and the front end owns the
+        # screen. Imported here rather than at the top so a checkout without
+        # the module still starts every other way.
+        try:
+            import agent_backend
+        except ImportError as error:
+            print("tmtcode: --backend-stdio is unavailable (%s)." % error,
+                  file=sys.stderr)
+            return 2
+        return agent_backend.run(args)
+    if getattr(args, "tui_prelude", False):
+        # The TypeScript front end borrowing the Python startup screens. Before
+        # the UI dispatch for the same reason `--backend-stdio` is: it must not
+        # be sent back to the front end that started it.
+        return run_prelude(args)
+    # The front end. `chosen_ui` is the flag, then TMT_UI, then the saved
+    # setting, and anything unreadable is Python. A TypeScript front end that
+    # cannot start (no Node, not built, not a terminal) answers None and the
+    # Python one runs exactly as it always has, so no setting can stop TMT
+    # starting. It sits before `resolve_workspace` because the front end
+    # resolves the workspace itself, through its backend. Never reached by CI:
+    # that returned above, whatever is chosen.
+    if agent_tsui.chosen_ui(getattr(args, "ui", None)) == "typescript":
+        code = agent_tsui.launch(sys.argv[1:] if argv is None else list(argv))
+        if code is not None:
+            return code
     root = resolve_workspace(args.directory)
     if root is None:
         return
@@ -1516,6 +1673,7 @@ def _session_loop(root, ci=None):
 
     manager.subscribe(_panel_changed)
     placeholder = OPENING_SUGGESTION
+    notice = ""
     if ci is not None:
         # The one task, put where a typed one would have gone. The loop takes
         # a queued line before it draws a box, and `render_task` echoes it into
@@ -1532,6 +1690,7 @@ def _session_loop(root, ci=None):
             # a typed one is -- the record must not be able to tell them
             # apart, because the user cannot either.
             answer = pending.pop()
+            asked_at = None          # it runs now; the box stamped the earlier question
         elif ci is not None:
             # One task, and it has been answered. A CI run must never reach
             # `ask`: there is nothing on the other end of it, and a read that
@@ -1542,14 +1701,18 @@ def _session_loop(root, ci=None):
             # question and the last turn's hint after that: `ask` returns what
             # was typed, and an untouched box returns the empty line it
             # actually holds, never the line drawn in it.
-            answer = prompt_box.ask(placeholder)
+            answer = prompt_box.ask(notice or placeholder)
+            asked_at = prompt_box.asked_at
+            notice = ""
             if answer is None:
                 break
             if prompt_box.cancelled:
-                console.print("[yellow]Use 'quit' or 'exit' to close.[/yellow]")
+                # Said inside the box, as shadow text for the next question
+                # only: a line printed above it scrolled the header and stayed.
+                notice = "Use 'quit' or 'exit' to close."
                 continue
         task = answer.strip()
-        if task.lower() in {"quit", "exit"}:
+        if task.lower() in {"quit", "exit", "/quit", "/exit"}:
             break
         if not task:
             continue
@@ -1572,7 +1735,7 @@ def _session_loop(root, ci=None):
                                              agent_rows=agent_rows)
         answered = _dispatch_command(task, session, manager, slow=slow)
         if answered is not None:
-            render_task(task, moment=prompt_box.asked_at)
+            render_task(task, moment=asked_at)
             # The rows just printed take blank rows from the pad, the same
             # as any other permanent output, so the box does not move. The
             # placeholder is left alone: asking what the model is does not
@@ -1588,7 +1751,7 @@ def _session_loop(root, ci=None):
             if answered.prompt_for == "note":
                 asked = prompt_box.ask(NOTE_PLACEHOLDER)
                 if asked is not None and asked.strip() and not prompt_box.cancelled:
-                    render_task(asked.strip(), moment=prompt_box.asked_at)
+                    render_task(asked.strip(), moment=asked_at)
                     answer = slow(lambda: agent_commands.run_note(
                         asked.strip(), session, manager))
                     pad.take(2 + (render_command(answer) or 0))
@@ -1607,7 +1770,7 @@ def _session_loop(root, ci=None):
         # region and has already been taken down, so this is the only record
         # of what was asked -- and it belongs above the work the answer came
         # out of, which is why it is written here rather than at the end.
-        render_task(task, moment=prompt_box.asked_at)
+        render_task(task, moment=asked_at)
         pad.take(2)              # the caption and the marker row it just wrote
         # Authority to push comes from this task's wording alone, decided once
         # here so nothing the model later writes can widen it.
@@ -1926,9 +2089,13 @@ def _session_loop(root, ci=None):
                 # no longer a list to measure. An estimate, and the readout
                 # says so.
                 session.record_request(messages)
+                # Read once per reply (Settings can change it between two
+                # questions). Plain text is the main agent under tags only.
+                plain = plain_text_in_force()
                 raw = ask_model(messages,
                                 on_event=stream_handler(live_ui, relay, state,
-                                                        transcript, session))
+                                                        transcript, session),
+                                **_plain_kwargs(ask_model, plain))
                 session.record_reply(raw, state["usage"])
                 turn_state["next_step"] = state["next_step"] or turn_state["next_step"]
                 live_ui.meaningful_output()
@@ -1958,7 +2125,8 @@ def _session_loop(root, ci=None):
                     # than refused. `raw` itself is left exactly as the model
                     # wrote it -- it is what the history echoes, what the
                     # breaker compares and what the session records.
-                    obj = agent_protocol.parse(raw)
+                    obj = (agent_protocol.parse(raw, plain_text=True) if plain
+                           else agent_protocol.parse(raw))
                     if not isinstance(obj, dict):
                         raise agent_protocol.ProtocolError(_correction("not_an_object"))
                 except (ValueError, TypeError) as error:
@@ -1982,7 +2150,8 @@ def _session_loop(root, ci=None):
                 # row for the user, and one line on the result the model is
                 # handed for this action, which is the `_MISSING_PROGRESS`
                 # shape: it rides on a result, so it costs no step.
-                came_as = agent_protocol.detect(raw)
+                came_as = (agent_protocol.detect(raw, plain_text=True) if plain
+                           else agent_protocol.detect(raw))
                 drifted = agent_protocol.drift(agent_config.PROTOCOL, came_as)
                 if drifted:
                     transcript.emit_kind("warning", agent_protocol.drift_notice(
@@ -2011,8 +2180,11 @@ def _session_loop(root, ci=None):
                 # of that work and ends the turn, which is what it has always
                 # meant. When nothing has run yet it cannot be a summary -- it
                 # is an announcement of work not started -- so it is shown and
-                # the model is asked for the action it just described.
-                if is_prose(obj) and not turn_state["acted"]:
+                # the model is asked for the action it just described. Under
+                # plain text a sentence IS a valid final answer, so this
+                # hand-back is skipped and the reply ends the turn through
+                # the same gates as any end_conversation.
+                if is_prose(obj) and not turn_state["acted"] and not plain:
                     said = str(obj.get("message") or "").strip()
                     if said:
                         transcript.emit_kind("progress", said)
@@ -2144,7 +2316,8 @@ def _session_loop(root, ci=None):
                         # batch is told exactly as plainly as one that
                         # emits them one at a time.
                         results.append(build_result_message(
-                            sub_action, f"{sub_action}: {result}", sub_obj))
+                            sub_action, f"{sub_action}: {result}", sub_obj,
+                            **_plain_result(plain)))
                     else:
                         relay.reset()
                         # The batch ran and the model is asked what is next, so
@@ -2205,7 +2378,7 @@ def _session_loop(root, ci=None):
                     steps += 1
                     retries = 0
                     messages.extend([{"role": "assistant", "content": raw},
-                                     {"role": "user", "content": _MESSAGE_SENT + drift_tail}])
+                                     {"role": "user", "content": (_MESSAGE_SENT_PLAIN if plain else _MESSAGE_SENT) + drift_tail}])
                     continue
                 # The plan's gate, and it is taken BEFORE the action runs.
                 # `respond` has no side effect worth avoiding, but running it
@@ -2289,7 +2462,8 @@ def _session_loop(root, ci=None):
                 messages.extend([{"role": "assistant", "content": raw},
                                  {"role": "user",
                                   "content": result_content(
-                                      build_result_message(action, result, obj)
+                                      build_result_message(action, result, obj,
+                                                           **_plain_result(plain))
                                       + drift_tail,
                                       [obj])}])
             else:
@@ -2343,7 +2517,12 @@ def _session_loop(root, ci=None):
         # are not known until they have run. However the turn ended: a turn
         # stopped by Ctrl-C or by a stream failure has still changed files, and
         # those are the turns somebody most wants back.
-        checkpoints.commit()
+        saved = checkpoints.commit()
+        # Opt-in: a turn that finished its work is committed, its files only.
+        if saved and not turn_state.get("outcome") and agent_config.read_saved_autocommit():
+            changed = agent_checkpoint.plan(saved, checkpoints.root).touches()
+            if changed and agent_git.commit_paths(changed, task, checkpoints.root or agent_config.ROOT_DIR):
+                console.print(f"[dim]Committed {len(changed)} file(s).[/dim]")
         session.record(task, answer, history, turn_state.get("outcome", ""))
         if ci is not None:
             # The turn is over and this is everything measured about it: the
@@ -2389,8 +2568,7 @@ def finish_response(live_ui, relay, result, transcript=None, state=None, pad=Non
         # The answer's own box: two borders and however many rows the reply
         # wrapped to. Measured from the reply rather than assumed, so a long
         # answer takes the room it actually used.
-        pad.take(2 + len(wrap_lines(str(result),
-                                    max(10, shutil.get_terminal_size((80, 24)).columns - 5))))
+        pad.take(2 + len(wrap_lines(str(result), agent_ui.response_inner_width())))
     if transcript is not None:
         # Recorded, not drawn: render_response has already drawn it, and the
         # history is what the turn is answerable from afterwards.

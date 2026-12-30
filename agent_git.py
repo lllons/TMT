@@ -32,6 +32,7 @@ _URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]*@")
 # command, exit code and failure is written down where it can be read after the
 # fact. The directory is git-ignored: this is diagnostics, not source.
 LOG_DIR = agent_config.INSTALL_DIR / "logs"
+LOGS_KEPT = 50
 LOGGING = os.environ.get("TMT_GIT_LOG", "1").lower() not in {"0", "false", "no", "off"}
 _log_file = None
 
@@ -41,6 +42,12 @@ def log_path():
     global _log_file
     if _log_file is None:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        # The names start with the time, so name order is age order.
+        for old in sorted(LOG_DIR.glob("tmt-git-*.log"))[:-LOGS_KEPT]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
         stamp = time.strftime("%Y%m%d-%H%M%S")
         _log_file = LOG_DIR / f"tmt-git-{stamp}-{os.getpid()}.log"
         _write(f"# TMT git log, started {time.strftime('%Y-%m-%d %H:%M:%S')}")
@@ -204,11 +211,15 @@ def _git(args, cwd, env=None, timeout=GIT_TIMEOUT, check=True, stdin=None):
     cmd = ["git"] + [str(a) for a in args]
     log("run", " ".join(cmd) + f"   (in {cwd})")
     started = time.monotonic()
+    # Without text to feed it git must not inherit this process's stdin: under
+    # the headless backend that is the protocol pipe, and on Windows a child
+    # that shares a pipe another thread is blocked reading can hang.
+    feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
         result = subprocess.run(
             cmd, cwd=str(cwd), env=env, shell=False, capture_output=True,
-            input=stdin, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout,
+            text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, **feed,
         )
     except FileNotFoundError:
         log("error", "git was not found on PATH")
@@ -229,6 +240,27 @@ def _git(args, cwd, env=None, timeout=GIT_TIMEOUT, check=True, stdin=None):
         log("failed", f"git {args[0]}: {detail or 'no output'}")
         raise GitError(f"git {args[0]} failed: {detail or 'no output'}")
     return result
+
+
+def commit_paths(paths, task, cwd):
+    """Commit these paths only, under the user's own identity. True if a commit was made.
+
+    For TMT_AUTOCOMMIT. A path git will not stage (ignored, or no repository)
+    is left out, and nothing already staged elsewhere goes in.
+    """
+    try:
+        for path in paths:
+            _git(["add", "-A", "--", path], cwd, check=False)
+        staged = _git(["diff", "--cached", "--name-only", "--relative", "-z", "--", *paths],
+                      cwd, check=False).stdout.split("\0")
+        staged = [path for path in staged if path]
+        if not staged:
+            return False
+        lines = str(task).strip().splitlines()
+        message = "TMT: " + (lines[0][:72] if lines else "a working step")
+        return _git(["commit", "-q", "-m", message, "--", *staged], cwd, check=False).returncode == 0
+    except GitError:
+        return False
 
 
 class TMTGitIdentity:

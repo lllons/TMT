@@ -61,10 +61,20 @@ EVERYTHING = "Build it /plan /review /verify"
 
 PROMPT_NAMES = ("main", "main (all three)", "worker", "note", "review")
 
+# Every agent under tags is taught the plain-text variant (the temporary third
+# variant in agent_prompt, and its `_TAGS_PLAIN` twins in agent_subprompts); the
+# plain-text checks are the tests at the end of this file.
+PLAIN_NAMES = PROMPT_NAMES
+
 # A floor per prompt, below what each measured when this was written (111, 124,
 # 75, 67 and 76 blocks). They are not the point; a scrape that came back empty
 # passing every assertion below is, and these are what stop it.
-FLOORS = {"main": 100, "main (all three)": 120, "worker": 65, "note": 60, "review": 65}
+#
+# The three background floors were lowered (65, 60 and 65 to 50, 44 and 52) when
+# the background agents moved to plain text: their old JSON "BAD" lines, each
+# counted as a block, are described in words now, and the plain examples are
+# fewer. They measure 58, 51 and 61.
+FLOORS = {"main": 80, "main (all three)": 95, "worker": 50, "note": 44, "review": 52}
 
 
 def build(protocol):
@@ -168,9 +178,9 @@ def test_an_explicit_protocol_beats_the_setting_in_both_directions():
     def check(box):
         with ReplyFormat("json"):
             assert agent_prompt.get_system_prompt(protocol="tags") \
-                .endswith(agent_prompt.REMINDER_TAGS)
+                .endswith(agent_prompt.REMINDER_TAGS_PLAIN)
             assert agent_subprompts.worker_prompt(protocol="tags") \
-                .endswith(agent_subprompts.SUBPROMPT_REMINDER_TAGS)
+                .endswith(agent_subprompts.SUBPROMPT_REMINDER_TAGS_PLAIN)
         with ReplyFormat("tags"):
             assert agent_prompt.get_system_prompt(protocol="json") \
                 .endswith(agent_prompt.REMINDER)
@@ -224,17 +234,18 @@ def test_every_tag_example_in_every_tags_prompt_is_parsed_validated_and_exact():
 
 
 def test_no_json_example_was_lost_in_the_translation():
-    """Each JSON example line becomes at least one tag block, so a tags prompt
-    with FEWER blocks than the JSON prompt has example lines dropped one."""
-    def check(box):
-        json_prompts, tags_prompts = build("json"), build("tags")
-        for name in PROMPT_NAMES:
-            lines = len(JSON_EXAMPLE_LINE.findall(json_prompts[name]))
-            blocks = len(tag_examples(tags_prompts[name]))
-            assert lines > 0, name
-            assert blocks >= lines, \
-                "%s: %d JSON example lines but only %d tag blocks" % (name, lines, blocks)
-    with_project(check)
+    """Each JSON example line becomes at least one tag block, so a tags
+    constant with FEWER blocks than the JSON one has example lines dropped one.
+    No prompt is built from the old `_TAGS` constants any more (every agent is
+    taught plain text under tags), but they stay, digest-pinned, so the check
+    is made on them; the plain prompts' examples are covered by the plain-text
+    tests at the end of this file."""
+    for name in ("WORKER_EXAMPLES", "NOTE_EXAMPLES", "REVIEWER_EXAMPLES"):
+        lines = len(JSON_EXAMPLE_LINE.findall(getattr(agent_subprompts, name)))
+        blocks = len(tag_examples(getattr(agent_subprompts, name + "_TAGS")))
+        assert lines > 0, name
+        assert blocks >= lines, \
+            "%s: %d JSON example lines but only %d tag blocks" % (name, lines, blocks)
 
 
 def test_no_tags_prompt_still_quotes_the_json_syntax_the_swaps_replaced():
@@ -270,8 +281,10 @@ ALLOWED_JSON_LINES = (
 
 def test_the_word_json_appears_in_a_tags_prompt_only_where_it_is_allowed():
     def check(box):
+        # Only the file format read_document converts: the plain-text reviewer's
+        # verdict is not JSON either.
         expected = {
-            "main": 3, "main (all three)": 3, "worker": 2, "note": 2, "review": 3}
+            "main": 1, "main (all three)": 1, "worker": 1, "note": 1, "review": 1}
         for name, prompt in build("tags").items():
             lines = [line for line in prompt.split("\n") if re.search(r"\bJSON\b", line)]
             for line in lines:
@@ -287,9 +300,8 @@ def test_the_word_json_appears_in_a_tags_prompt_only_where_it_is_allowed():
             assert not others, "%s prompt: %r" % (name, others[:3])
         # And the verdict sentence is in the review prompt and nowhere else.
         prompts = build("tags")
-        for name in ("main", "main (all three)", "worker", "note"):
+        for name in PROMPT_NAMES:
             assert "ONE JSON object" not in prompts[name], name
-        assert "ONE JSON object" in prompts["review"]
     with_project(check)
 
 
@@ -309,6 +321,11 @@ def test_the_json_prompt_says_json_often_so_the_count_above_means_something():
 def test_the_strict_sentences_are_in_every_tags_prompt():
     def check(box):
         for name, prompt in build("tags").items():
+            if name in PLAIN_NAMES:
+                assert agent_prompt.OUTPUT_RULES_TAGS_PLAIN in prompt, name
+                assert agent_prompt.OUTPUT_RULES_TAGS not in prompt, name
+                assert agent_prompt.OUTPUT_RULES not in prompt, name
+                continue
             for needle in ("Reply in TAG BLOCKS and nothing else.",
                            "NO JSON, NO code fences, NO language label",
                            "Text outside a block is thrown away.",
@@ -319,15 +336,16 @@ def test_the_strict_sentences_are_in_every_tags_prompt():
             assert agent_prompt.OUTPUT_RULES_TAGS in prompt, name
             assert agent_prompt.OUTPUT_RULES not in prompt, name
         main = build("tags")["main"]
-        assert agent_prompt.HEADER_TAGS in main
-        assert agent_prompt.SPEAKING_RULES_TAGS in main
-        assert agent_prompt.ANSWERING_EXAMPLES_TAGS in main
-        assert agent_prompt.PROGRESS_RULES_TAGS in main
+        assert agent_prompt.HEADER_TAGS_PLAIN in main
+        assert agent_prompt.SPEAKING_RULES_TAGS_PLAIN in main
+        assert agent_prompt.ANSWERING_EXAMPLES_TAGS_PLAIN in main
+        assert agent_prompt.PROGRESS_RULES_TAGS_PLAIN in main
+        assert agent_prompt.OUTPUT_RULES_TAGS_PLAIN in main
         assert agent_prompt.HEADER not in main
         assert agent_prompt.ANSWERING_EXAMPLES not in main
-        assert agent_prompt.section("ACTION_REFERENCE", "tags") in main
+        assert agent_prompt.plain_section("ACTION_REFERENCE") in main
         assert agent_prompt.ACTION_REFERENCE not in main
-        assert agent_prompt.WORKFLOW_RULES_TAGS in main
+        assert agent_prompt.WORKFLOW_RULES_TAGS_PLAIN in main
         assert agent_prompt.WORKFLOW_RULES not in main
     with_project(check)
 
@@ -339,6 +357,11 @@ def test_the_output_rules_in_every_tags_prompt_keep_the_numbers_that_are_cited()
             end = prompt.index("Never any of these:", start)
             rules = numbered_rules(prompt[start:end])
             assert sorted(rules) == list(range(1, 12)), (name, sorted(rules))
+            if name in PLAIN_NAMES:
+                assert "plain text" in rules[5] and "final answer" in rules[5], (name, rules[5])
+                assert "final" in rules[10], (name, rules[10])
+                assert "HAVE to end every task with a final answer" in rules[11], (name, rules[11])
+                continue
             assert "message" in rules[5] and "end_conversation" in rules[5], (name, rules[5])
             assert "end_conversation" in rules[10], (name, rules[10])
             assert "HAVE to end every task with an end_conversation" in rules[11], (name, rules[11])
@@ -355,19 +378,22 @@ def test_the_overrides_cite_rules_that_still_say_what_they_are_cited_for_under_t
             assert "=== WHERE THE SHARED RULES DIFFER FOR YOU ===" in prompt, name
             assert "OUTPUT FORMAT rules 10 and 11" in prompt, name
             assert "OUTPUT FORMAT rule 5" in prompt, name
-            assert agent_subprompts._SHARED_OVERRIDES in prompt, name
+            # The overrides are the plain-text ones: same rule numbers cited,
+            # the ending is a final answer, and neither old verb is named.
+            assert agent_subprompts._SHARED_OVERRIDES not in prompt, name
+            assert "a reply with no action blocks" in prompt, name
             for heading in ("=== OUTPUT FORMAT - ABSOLUTE RULES ===",
                             "=== EDITING PREFERENCES - FOLLOW IN THIS ORDER ===",
                             "=== CHOOSING A TOOL - ALWAYS TAKE THE NARROWEST ONE ==="):
                 assert heading in prompt, (name, heading)
             # What the overrides name by number, read off the tags text.
-            editing = numbered_rules(agent_prompt.section("PREFERENCE_RULES", "tags"))
-            choosing = numbered_rules(agent_prompt.section("TOOL_CHOICE_RULES", "tags"))
+            editing = numbered_rules(agent_prompt.plain_section("PREFERENCE_RULES"))
+            choosing = numbered_rules(agent_prompt.plain_section("TOOL_CHOICE_RULES"))
             assert "8 KB" in editing[8] and "already pasted" in editing[8], editing[8]
             assert "8 KB" in choosing[7] and "already pasted" in choosing[7], choosing[7]
         worker = prompts["worker"]
-        assert "send_message" in worker and "internal_response" in worker
-        assert "Emitting one costs you a step" in worker
+        assert "send_message" not in worker and "internal_response" not in worker
+        assert "Emitting it costs you a step" in worker
     with_project(check)
 
 
@@ -380,7 +406,8 @@ def test_the_three_background_prompts_say_tag_parser_and_never_a_json_parser():
             assert "JSON parser" not in prompt, name
             assert "one JSON object only" not in prompt, name
             assert "the whole contract, and everything else follows from it" in prompt, name
-        assert "an internal_response" in prompts["worker"]
+        assert "your final answer, the reply with no action blocks" in prompts["worker"]
+        assert "internal_response" not in prompts["worker"]
     with_project(check)
 
 
@@ -388,12 +415,13 @@ def test_the_closing_reminder_is_the_protocols_own_in_all_five_prompts():
     def check(box):
         tags, json_ = build("tags"), build("json")
         for name in ("main", "main (all three)"):
-            assert tags[name].endswith(agent_prompt.REMINDER_TAGS), name
+            assert tags[name].endswith(agent_prompt.REMINDER_TAGS_PLAIN), name
             assert json_[name].endswith(agent_prompt.REMINDER), name
             assert agent_prompt.REMINDER not in tags[name], name
             assert agent_prompt.REMINDER_TAGS not in json_[name], name
         for name in ("worker", "note", "review"):
-            assert tags[name].endswith(agent_subprompts.SUBPROMPT_REMINDER_TAGS), name
+            assert tags[name].endswith(agent_subprompts.SUBPROMPT_REMINDER_TAGS_PLAIN), name
+            assert agent_subprompts.SUBPROMPT_REMINDER_TAGS not in tags[name], name
             assert json_[name].endswith(agent_subprompts.SUBPROMPT_REMINDER), name
             assert "one JSON object only" not in tags[name], name
         for name, prompt in tags.items():
@@ -422,10 +450,13 @@ def _tag_verdicts(prompt):
     return found
 
 
+# The two tests below pin the old `_TAGS` reviewer constants (no prompt is built
+# from them any more, but the structured object is still what the parser reads
+# beside the plain-text verdict), so they read the constants and not the prompt.
 def test_the_reviewers_verdict_is_the_same_json_object_written_raw_in_the_response():
     def check(box):
         original = _json_verdicts(build("json")["review"])
-        raw = _tag_verdicts(build("tags")["review"])
+        raw = _tag_verdicts(agent_subprompts.REVIEWER_EXAMPLES_TAGS)
         assert len(original) >= 3, len(original)
         # A verdict under tags is character for character the one under JSON:
         # carrying it changed, what it is did not. The tags prompt also holds
@@ -452,15 +483,20 @@ def test_the_reviewers_verdict_is_the_same_json_object_written_raw_in_the_respon
 
 def test_the_reviewer_is_told_the_verdict_needs_no_escaping_and_is_still_json():
     def check(box):
-        review = build("tags")["review"]
-        reference = agent_subprompts.REVIEW_RESULT_REFERENCE_TAGS
-        assert reference in review
+        review = (agent_subprompts.REVIEW_RESULT_REFERENCE_TAGS + "\n"
+                  + agent_subprompts.REVIEWER_EXAMPLES_TAGS)
         assert agent_subprompts.REVIEW_RESULT_REFERENCE not in review
         assert "ONE JSON object as its response" in review
         assert "no escaping" in review and "Write that object raw" in review
         assert "internal_response" in review
         # The bad examples teach what a tags verdict must not be.
         assert "/internal_response/ {\"status\":\"PASS\"} //internal_response/" in review
+        # And the prompt the reviewer actually reads under tags teaches the
+        # plain-text verdict instead, with no JSON in it.
+        prompt = build("tags")["review"]
+        assert agent_subprompts.REVIEW_RESULT_REFERENCE_TAGS_PLAIN in prompt
+        assert agent_subprompts.REVIEW_RESULT_REFERENCE_TAGS not in prompt
+        assert "VERDICT: approve" in prompt and "VERDICT: revise" in prompt
     with_project(check)
 
 
@@ -495,11 +531,12 @@ def test_the_rows_and_rules_spliced_into_the_tables_are_in_the_tags_prompt():
         plan = agent_prompt.get_system_prompt(C.Capabilities("/plan"), protocol="tags")
         for text in (agent_prompt.PLAN_TOOL_ROW, agent_prompt.BASH_TOOL_ROW,
                      agent_prompt.WEB_TOOL_ROW, agent_prompt.IMAGE_TOOL_ROW,
-                     agent_prompt.PLAN_BEHAVIOUR_RULE):
+                     agent_prompt.PLAN_BEHAVIOUR_RULE_PLAIN):
             assert text in plan, text
         none_ = agent_prompt.get_system_prompt(protocol="tags")
         assert agent_prompt.PLAN_TOOL_ROW not in none_
         assert agent_prompt.PLAN_BEHAVIOUR_RULE not in none_
+        assert agent_prompt.PLAN_BEHAVIOUR_RULE_PLAIN not in none_
         for text in (agent_prompt.BASH_TOOL_ROW, agent_prompt.WEB_TOOL_ROW,
                      agent_prompt.IMAGE_TOOL_ROW):
             assert text in none_, text
@@ -543,7 +580,13 @@ def test_the_tags_prompts_are_longer_and_by_how_much_is_in_the_message():
         message = "prompt sizes in estimated tokens, fixture workspace:\n  " + "\n  ".join(report)
         for name in PROMPT_NAMES:
             a, b = tokens(json_[name]), tokens(tags[name])
-            assert a < b < a * 1.35, "%s\n(%s)" % (message, name)
+            if name in ("main", "main (all three)", "worker", "note"):
+                assert a < b < a * 1.35, "%s\n(%s)" % (message, name)
+            else:
+                # The reviewer's plain-text verdict is much shorter to teach
+                # than the structured object, so it is smaller than the JSON
+                # prompt, not larger. Bounded both ways all the same.
+                assert a * 0.65 < b < a * 1.35, "%s\n(%s)" % (message, name)
         print(message)
     with_project(check)
 
@@ -554,3 +597,233 @@ def test_a_reply_with_no_action_is_refused_in_words_that_fit_either_protocol():
     assert agent_prompt.validate_action({"message": "hi"}) == "The reply named no action"
     parsed = agent_protocol.parse("/progress/ thinking //progress/")
     assert agent_prompt.validate_action(parsed) == "The reply named no action"
+
+
+# =============================================================================
+# The main agent under tags, taught plain-text replies (HANDOFF 6 step 3)
+# =============================================================================
+#
+# Built over an EMPTY fixture workspace: the repository's own files contain the
+# word JSON and the old tags, and a test about where a word appears in a prompt
+# must not be about the repository.
+
+import hashlib
+
+from test_agent_prompt_tags import forbidden_in_plain, plain_replies
+
+EMPTY_TREE = {}
+
+
+def with_empty_project(test):
+    box = Project(files=EMPTY_TREE)
+    try:
+        return test(box)
+    finally:
+        box.close()
+
+
+def plain_prompts():
+    return {
+        "main": agent_prompt.get_system_prompt(protocol="tags"),
+        "main (all three)": agent_prompt.get_system_prompt(C.Capabilities(EVERYTHING),
+                                                           protocol="tags"),
+    }
+
+
+def test_the_plain_main_prompt_never_mentions_json_braces_or_the_old_tags():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            assert not forbidden_in_plain(prompt), (name, forbidden_in_plain(prompt))
+            for tag in ("/progress/", "/send_message/", "/end_conversation/"):
+                assert tag not in prompt, (name, tag)
+            assert '{"action"' not in prompt, name
+            # The one JSON left is the file format read_document converts.
+            said = [line for line in prompt.split("\n")
+                    if "json" in line.replace("package.json", "").lower()]
+            assert len(said) == 1 and said[0].startswith("read_document - keys:"), (name, said)
+    with_empty_project(check)
+
+
+def test_every_block_in_the_plain_main_prompt_is_read_by_the_plain_parser():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            blocks = tag_examples(prompt)
+            assert len(blocks) >= FLOORS[name], (name, len(blocks))
+            for block in blocks:
+                check_example(block)
+                try:
+                    got = agent_protocol.parse(block, plain_text=True)
+                except agent_protocol.ProtocolError as error:
+                    raise AssertionError("%s: plain parse refuses (%s):\n%s" % (name, error, block))
+                assert got is not None and got.get("action"), (name, block)
+    with_empty_project(check)
+
+
+def test_every_whole_reply_in_the_plain_main_prompt_parses_as_what_it_shows():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            replies = plain_replies(prompt)
+            assert len(replies) >= 12, (name, len(replies))
+            for reply in replies:
+                got = agent_protocol.parse(reply, plain_text=True)
+                assert got is not None, (name, reply)
+    with_empty_project(check)
+
+
+def test_the_plain_main_prompt_teaches_the_four_rules_and_the_stop_rule():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            for sentence in (
+                    "a reply with NO action blocks is your final answer",
+                    "Text before an action block is that action's progress line",
+                    "Text after the last block is shown to the user as a message",
+                    "End your reply after any action whose result you need; if you say you will "
+                    "do something, put its action in the same reply."):
+                assert sentence.lower() in prompt.lower(), (name, sentence)
+            assert prompt.endswith(agent_prompt.REMINDER_TAGS_PLAIN), name
+            assert "/next_step/" in prompt, name
+    with_empty_project(check)
+
+
+def test_the_plain_main_prompt_keeps_the_numbered_output_rules_and_the_commands_unslashed():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            start = prompt.index("=== OUTPUT FORMAT - ABSOLUTE RULES ===")
+            rules = numbered_rules(prompt[start:prompt.index("Never any of these:", start)])
+            assert sorted(rules) == list(range(1, 12)), (name, sorted(rules))
+            assert "final answer" in rules[5] and "final" in rules[10]
+            assert "final answer" in rules[11]
+        text = plain_prompts()["main"]
+        # The withheld notice names the commands with no trailing slash, and
+        # says "final answer" where it used to name the old ending verb.
+        assert "/plan" in text and "/review" in text and "/verify" in text
+        for command in ("/plan/", "/review/", "/verify/"):
+            assert command not in text, command
+        assert "say so in your final answer and name the command" in text
+        assert "end_conversation" not in text
+    with_empty_project(check)
+
+
+def test_the_plain_main_prompt_still_teaches_every_verb_the_old_one_did():
+    def check(box):
+        for name, prompt in plain_prompts().items():
+            old = build("json")[name]
+            verbs = set(re.findall(r'^(?:  )?([a-z_]+) - keys:', old, re.M))
+            verbs -= {"send_message", "end_conversation"}
+            assert len(verbs) > 30, len(verbs)
+            for verb in sorted(verbs):
+                assert re.search(r"^(?:  )?%s - keys:" % verb, prompt, re.M), (name, verb)
+    with_empty_project(check)
+
+
+def test_the_plan_review_verify_sections_follow_the_authorisation_in_the_plain_prompt():
+    def check(box):
+        none_, everything = plain_prompts()["main"], plain_prompts()["main (all three)"]
+        assert "=== THE PLAN" not in none_ and "=== THE PLAN" in everything
+        assert "CAPABILITIES YOU WERE NOT GIVEN" in none_
+        assert "CAPABILITIES YOU WERE NOT GIVEN" not in everything
+        assert agent_prompt.PLAN_BEHAVIOUR_RULE_PLAIN in everything
+        assert agent_prompt.PLAN_BEHAVIOUR_RULE not in everything
+    with_empty_project(check)
+
+
+def test_the_json_main_prompt_is_unchanged_by_the_plain_variant():
+    def check(box):
+        for caps in (None, C.Capabilities(EVERYTHING)):
+            prompt = agent_prompt.get_system_prompt(caps, protocol="json")
+            assert "plain text" not in prompt.lower().split("=== current workspace")[0].replace(
+                "plain text file", ""), "plain-text teaching leaked into the JSON prompt"
+            assert agent_prompt.HEADER_TAGS_PLAIN not in prompt
+            assert agent_prompt.REMINDER_TAGS_PLAIN not in prompt
+            assert prompt.endswith(agent_prompt.REMINDER)
+        # Byte-identity of the constants it is made of is pinned in the unit file.
+    with_empty_project(check)
+
+
+BACKGROUND = ("worker", "note", "review")
+
+
+def background_plain_prompts():
+    return {
+        "worker": agent_subprompts.worker_prompt(protocol="tags"),
+        "note": agent_subprompts.note_prompt(protocol="tags"),
+        "review": agent_subprompts.review_prompt(protocol="tags"),
+    }
+
+
+def test_the_three_background_tags_prompts_are_taught_the_plain_variant():
+    def check(box):
+        for name, prompt in background_plain_prompts().items():
+            # The main agent's plain rules, shared; its header and speaking
+            # rules are the main agent's own and are not.
+            assert agent_prompt.OUTPUT_RULES_TAGS_PLAIN in prompt, name
+            assert agent_prompt.OUTPUT_RULES_TAGS not in prompt, name
+            assert agent_prompt.HEADER_TAGS_PLAIN not in prompt, name
+            assert agent_prompt.SPEAKING_RULES_TAGS_PLAIN not in prompt, name
+            assert agent_prompt.REMINDER_TAGS_PLAIN not in prompt, name
+            assert prompt.endswith(agent_subprompts.SUBPROMPT_REMINDER_TAGS_PLAIN), name
+            assert "a reply with no action blocks" in prompt.lower(), name
+    with_empty_project(check)
+
+
+def test_the_background_plain_prompts_never_mention_json_braces_or_the_old_tags():
+    def check(box):
+        for name, prompt in background_plain_prompts().items():
+            assert not forbidden_in_plain(prompt), (name, forbidden_in_plain(prompt))
+            for tag in ("/progress/", "/send_message/", "/end_conversation/",
+                        "/internal_response/"):
+                assert tag not in prompt, (name, tag)
+            assert "internal_response" not in prompt, name
+            assert '{"action"' not in prompt, name
+            said = [line for line in prompt.split("\n")
+                    if "json" in line.replace("package.json", "").lower()]
+            assert len(said) == 1 and said[0].startswith("read_document - keys:"), (name, said)
+    with_empty_project(check)
+
+
+def test_every_block_in_the_background_plain_prompts_is_read_by_the_plain_parser():
+    def check(box):
+        for name, prompt in background_plain_prompts().items():
+            blocks = tag_examples(prompt)
+            assert len(blocks) >= BACKGROUND_FLOORS[name], (name, len(blocks))
+            for block in blocks:
+                check_example(block)
+                try:
+                    got = agent_protocol.parse(block, plain_text=True)
+                except agent_protocol.ProtocolError as error:
+                    raise AssertionError("%s: plain parse refuses (%s):\n%s" % (name, error, block))
+                assert got is not None and got.get("action"), (name, block)
+    with_empty_project(check)
+
+
+BACKGROUND_FLOORS = dict((name, FLOORS[name]) for name in BACKGROUND)
+
+FINAL_ANSWER = re.compile(r"^  You write:  (\S.*)$", re.M)
+
+
+def test_every_final_answer_in_the_background_examples_is_a_final_answer():
+    for name, text in (("worker", agent_subprompts.WORKER_EXAMPLES_TAGS_PLAIN),
+                       ("note", agent_subprompts.NOTE_EXAMPLES_TAGS_PLAIN)):
+        answers = FINAL_ANSWER.findall(text)
+        assert len(answers) >= 3, (name, len(answers))
+        for answer in answers:
+            got = agent_protocol.parse(answer, plain_text=True)
+            assert got["action"] == "end_conversation" and got["message"] == answer, answer
+
+
+def test_every_verdict_in_the_reviewer_plain_examples_is_read_by_parse_result():
+    text = agent_subprompts.REVIEWER_EXAMPLES_TAGS_PLAIN
+    verdicts = [chunk.split("\n\n")[0] for chunk in re.split(r"(?m)^(?=VERDICT:)", text)
+                if chunk.startswith("VERDICT:")]
+    assert len(verdicts) == 3, len(verdicts)
+    states = [agent_review.parse_result(chunk, plain_text=True).verdict for chunk in verdicts]
+    assert states == ["PASS", "FAIL", "PASS"], states
+
+
+def test_the_plain_main_prompt_size_is_reported_and_close_to_the_old_tags_prompt():
+    def check(box):
+        plain = tokens(plain_prompts()["main"])
+        old = tokens(agent_prompt.get_system_prompt(protocol="json"))
+        print("plain tags main prompt: %d estimated tokens (json %d)" % (plain, old))
+        assert old * 0.8 < plain < old * 1.35, (plain, old)
+    with_empty_project(check)

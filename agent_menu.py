@@ -29,8 +29,8 @@ import agent_history
 import agent_models
 from agent_live_renderer import LiveRegion
 from agent_ui import (
-    BOLD, DIM, GRADIENT_TICK, RESET, UNDERLINE, _color, _supports_color,
-    clip_to_width, cycle_text, display_width, fit_to_width, gradient_phase,
+    BOLD, DIM, GRADIENT_TICK, MAX_CONTENT_WIDTH, RESET, UNDERLINE, _color,
+    _supports_color, clip_to_width, cycle_text, display_width, fit_to_width, gradient_phase,
     iter_graphemes, pad_to_width, plain_output, safe_write, visible_width,
     wrap_lines,
 )
@@ -182,11 +182,26 @@ SETTINGS_ITEMS = (
     # than into TMT's own directory, which is true of nothing else in here.
     ("projectcontext", "Project Context",
      "Keep TMT_Context/notes.md and progress.md in each project"),
+    ("autocommit", "Auto Commit",
+     "Commit the files each finished task changed"),
     # The third switch, drawn the same way. Its detail names both values
     # because there is no screen behind it to explain them: Enter flips it, so
     # the row has to say what it is flipping between.
     ("protocol", "Model Reply Format",
      "The shape the model writes its actions in"),
+    # The fourth and fifth switches, drawn the same way, and both about the
+    # optional TypeScript front end. The UI row's detail says "next start"
+    # because that is the one thing a user cannot guess: flipping it changes
+    # nothing on screen, and a session cannot swap its own front end under
+    # itself. It leads with that and keeps the sentence short, so the words
+    # survive an 80-column terminal even beside the longer value, TYPESCRIPT --
+    # the row's state is protected from trimming and its description is not.
+    # The caret row's detail says who it is for, since the Python UI never
+    # reads it.
+    ("ui", "UI",
+     "Takes effect next start. Python or TypeScript"),
+    ("mouse", "Click To Place Caret",
+     "TypeScript UI only. Off keeps normal text selection"),
     # Last before Back, and it is the position that does the work: everything
     # above it changes what TMT does next, and this ends TMT. A row that can
     # remove the program does not sit between two rows that set a preference,
@@ -240,17 +255,33 @@ PROJECT_CONTEXT_LABELS = ("OFF", "ON")
 # are, so the state reads as a state next to the sentence that describes it.
 PROTOCOL_LABELS = {"tags": "TAGS", "json": "JSON"}
 
+# The fourth switch, keyed by what `agent_config` stores like the third and for
+# the same reason. "TYPESCRIPT" is the longer word, ten columns against six, so
+# the row's state is the thing a narrow terminal has to protect.
+UI_LABELS = {"python": "PYTHON", "typescript": "TYPESCRIPT"}
+
+# The fifth, and a plain on/off like the first two. A separate name so any of
+# the three can change its wording without silently changing another's.
+MOUSE_LABELS = {"off": "OFF", "on": "ON"}
+
+# The sixth, and the only row that is not always there: the TypeScript front end
+# has two looks and the Python one has one, so a Theme row is a control only
+# while TypeScript is the saved UI. It is kept OUT of SETTINGS_ITEMS and
+# slipped in under the UI row by `settings_items`, so that tuple stays the rows
+# that are always there. Keyed by what `agent_config` stores like the others,
+# but in the words the two looks are called rather than upper case.
+THEME_LABELS = {"tmt": "TMT", "claude": "Claude Code"}
+THEME_ITEM = ("theme", "Theme",
+              "Takes effect next start. TMT or Claude Code")
+
 # One per keystroke, and the only thing the key screen ever echoes. ASCII on
 # purpose: it is drawn on every terminal, including the ones that cannot carry
 # the decorative glyphs.
 MASK_CHAR = "*"
 
-# The narrowest the screen is drawn for. There is deliberately no widest: the
-# interface fills the window it was given. It used to stop growing at 72
-# columns, which on a wide terminal left the rules, the box and the whole
-# session sitting in a strip down the left with the rest of the window unused
-# -- and made the box look like a panel dropped onto the terminal rather than
-# the interface of the thing running in it.
+# The narrowest the screen is drawn for, and (agent_ui.MAX_CONTENT_WIDTH) the
+# widest: past about 100 columns the rules ran edge to edge while the text
+# stayed in a strip at the left, so the content is capped and left-aligned.
 _MIN_CONTENT = 24
 _LOGO_ROW_SPREAD = 0.05  # gradient offset per logo row, so colour flows down
 
@@ -294,11 +325,10 @@ def _content_width(columns):
     drawn to the last column wraps on the terminals that auto-wrap, and costs
     a screen line the repaint arithmetic does not know about.
 
-    Floored rather than capped. A terminal narrower than the floor overflows
-    it, which is a known and accepted limit; a terminal wider than the window
-    does not exist.
+    Floored, and capped at MAX_CONTENT_WIDTH. A terminal narrower than the
+    floor overflows it, which is a known and accepted limit.
     """
-    return max(_MIN_CONTENT, columns - 1)
+    return min(MAX_CONTENT_WIDTH, max(_MIN_CONTENT, columns - 1))
 
 
 def _paint(text, stream, phase, spread=0.8):
@@ -501,6 +531,14 @@ def provider_label(provider_id):
     return PROVIDER_LABELS.get(provider_id, (provider_id or "not set", ""))[0]
 
 
+def provider_display(provider_id):
+    """The provider as a summary row names it: its label, and the route when it is not an API key."""
+    if not provider_id:
+        return "not set"
+    text = provider_label(provider_id)
+    return text + " (Claude subscription)" if _uses_subscription(provider_id) else text
+
+
 def provider_note(provider_id):
     return PROVIDER_LABELS.get(provider_id, ("", ""))[1]
 
@@ -538,6 +576,18 @@ def provider_has_key(provider_id):
     return provider_id == "openrouter" and bool(agent_config.OPENROUTER_API_KEY)
 
 
+SUBSCRIPTION_KEY_HINT = "Using your Claude subscription - API key not used"
+
+
+def _uses_subscription(provider_id):
+    """Whether Anthropic is on the subscription route, which makes its API key unused."""
+    store = _credentials()
+    try:
+        return provider_id == "anthropic" and store.anthropic_route() == "subscription"
+    except Exception:
+        return False
+
+
 def provider_key_hint(provider_id):
     """A safe description of the key in force: masked, and where it came from.
 
@@ -547,6 +597,8 @@ def provider_key_hint(provider_id):
     """
     store = _credentials()
     mask, origin = "", ""
+    if _uses_subscription(provider_id):
+        return SUBSCRIPTION_KEY_HINT
     if store is not None:
         try:
             mask, origin = store.masked(provider_id), store.source(provider_id)
@@ -830,7 +882,7 @@ def render_banner(stream=None, phase=None, columns=None):
             for index, row in enumerate(rows)]
 
 
-def _field(name, value, stream, width, name_width=10, middle=False):
+def _field(name, value, stream, width, name_width=11, middle=False):
     """One `name  value` row of a summary block.
 
     `middle` shortens the VALUE through its middle instead of cutting its
@@ -939,13 +991,15 @@ def _rule(stream, phase, width):
 
 
 def render_startup_frame(selected=0, stream=None, model_id=None, workspace=None,
-                         size=None, phase=None, resuming=False, busy=""):
+                         size=None, phase=None, resuming=False, busy="",
+                         confirm=False):
     """The whole startup screen as a list of ready-to-paint lines.
 
     `resuming` is whether a session is waiting behind this menu, which turns
     Start into Resume. `busy` is what is still running, as a phrase for the
     note -- an empty string means nothing is, and is what removes the note and
-    puts the Settings row back.
+    puts the Settings row back. `confirm` is the state after Esc: the footer
+    asks whether to quit rather than leaving the key to quit silently.
     """
     stream = sys.stdout if stream is None else stream
     columns, rows = _terminal(size)
@@ -971,9 +1025,9 @@ def render_startup_frame(selected=0, stream=None, model_id=None, workspace=None,
     # which model will, and a provider with no key has to say so here rather
     # than at the first request.
     provider_id = current_provider()
-    provider_text = provider_label(provider_id) if provider_id else "not set"
+    provider_text = provider_display(provider_id)
     if provider_id and not provider_has_key(provider_id):
-        provider_text += "  (no key yet)"
+        provider_text += "  (no key stored)"
 
     head = [
         "",
@@ -1000,7 +1054,9 @@ def render_startup_frame(selected=0, stream=None, model_id=None, workspace=None,
                     label_width, live=(resuming and item[0] == "start"))
         for index, item in enumerate(items)
     ]
-    tail = ["", _footer(stream, ("{up}/{down} Navigate", "Enter Select"), width)]
+    hints = (("Quit TMT?", "Enter Quit", "Esc Stay") if confirm else
+             ("{up}/{down} Navigate", "Enter Select", "Esc Quit"))
+    tail = ["", _footer(stream, hints, width)]
 
     banner = render_banner(stream, phase, columns)
     if len(banner) + len(head) + len(options) + len(tail) <= max(1, rows - 1):
@@ -1035,9 +1091,9 @@ TASK_PROMPT = "Task> "
 BRAND_PHASE = 0.15
 BRAND_SPREAD = 0.35
 
-# The header's second row hangs under the first, at the indent the prominence
-# ladder already uses for detail belonging to the row above it.
-_HEADER_INDENT = 3
+# The header's detail rows start in the same column as the wordmark and the
+# prompt box (every row of the screen has the one margin).
+_HEADER_INDENT = 1
 
 # What the tip row is labelled with. It needs one, because a sentence hanging
 # under the workspace with no label reads as a fact about this session rather
@@ -1514,8 +1570,10 @@ def meter_text(session, stream=None, columns=None, manager=None):
         # agents rather than as what they cost.
         spend = "agents %s%s" % ("" if agents["exact"] else "~",
                                  _short_count(agents["tokens"]))
-    full = "%s lines, %s lines, ~%s context, %s%s out" % (
-        added, removed, sent, out_mark, back)
+    full = "%s %s, %s %s, ~%s context, %s%s out" % (
+        added, "line" if lines_added == 1 else "lines",
+        removed, "line" if lines_removed == 1 else "lines",
+        sent, out_mark, back)
     short = "%s %s  ~%s ctx  %s%s out" % (added, removed, sent, out_mark, back)
     tiny = "%s %s" % (added, removed)
     if spend:
@@ -1591,6 +1649,13 @@ class BottomPad:
             self.height = rows
         room = max(0, rows - 1 - int(height))
         slack = self.rows + PROMPT_HEIGHT + (rows - self.height)
+        if slack < int(height):
+            # The region outgrew the pad (the slash palette on a short window),
+            # so the terminal scrolled and the region now ends at the foot with
+            # nothing above it to hold. Remembered as that, so a shorter frame
+            # afterwards is padded back down to the foot instead of being left
+            # stranded where its top row happened to be.
+            self.rows = max(0, int(height) - PROMPT_HEIGHT - (rows - self.height))
         return max(0, min(slack - int(height), room))
 
     def reset(self, rows=0, height=None):
@@ -1814,7 +1879,7 @@ def render_settings_frame(selected=0, active_id=None, stream=None, size=None,
 
     head = [
         "",
-        " " + _paint("Settings", stream, phase),
+        " " + _paint("Model", stream, phase),
         "",
         _dim(fit_to_width(" The model TMT sends every request to.", width), stream),
     ]
@@ -1892,10 +1957,11 @@ def render_provider_frame(selected=0, active_id=None, stream=None, size=None, ph
     head.append(_rule(stream, phase, width))
     options = []
     for index, name in enumerate(ids):
-        state = "key set" if provider_has_key(name) else "no key"
+        state = ("subscription" if _uses_subscription(name)
+                 else "key set" if provider_has_key(name) else "no key")
         options.append(_option_row(
             index == selected, provider_label(name),
-            pad_to_width(state, 8) + " " + provider_note(name),
+            pad_to_width(state, 13) + " " + provider_note(name),
             stream, phase, width, label_width,
             suffix="  (active)" if name == active_id else ""))
     # The id and the state of the key belong to the row the cursor is on, the
@@ -1973,7 +2039,7 @@ def render_search_frame(selected=0, active_id=None, stream=None, size=None, phas
         " " + _paint("Web Search", stream, phase),
         "",
         _dim(fit_to_width(" The service TMT searches the web with. One key", width), stream),
-        _dim(fit_to_width(" is enough; search is off until one has one.", width), stream),
+        _dim(fit_to_width(" is enough; search stays off until a key is set.", width), stream),
     ]
     if not ids:
         head.append(_rule(stream, phase, width))
@@ -2152,6 +2218,112 @@ def toggle_protocol():
     return protocol_text()
 
 
+def ui_text():
+    """"PYTHON" or "TYPESCRIPT" for the front end, read from disk each time.
+
+    The same shape as `protocol_text` and for the same two reasons: read rather
+    than cached so the row is right immediately after a toggle, and guarded to
+    the default so a settings file that cannot be read draws a menu rather than
+    stopping one. It shows what the NEXT start will use, which is the whole
+    meaning of the setting; the running session is already on one of them.
+    """
+    try:
+        return UI_LABELS[agent_config.read_saved_ui()]
+    except Exception:
+        return UI_LABELS[agent_config.DEFAULT_UI]
+
+
+def toggle_ui():
+    """Flip the front end and return what it now says. Never raises.
+
+    Exactly `toggle_protocol`'s contract: a failed write leaves the row where
+    it was, and the flip is made from what is on DISK because the row draws
+    from disk.
+    """
+    try:
+        current = agent_config.read_saved_ui()
+        agent_config.set_ui("typescript" if current == "python" else "python")
+    except Exception:
+        pass
+    return ui_text()
+
+
+def autocommit_text():
+    """"ON" or "OFF" for Auto Commit, read from disk each time."""
+    return "ON" if agent_config.read_saved_autocommit() else "OFF"
+
+
+def toggle_autocommit():
+    """Flip Auto Commit and return what it now says. Never raises."""
+    try:
+        agent_config.set_autocommit(not agent_config.read_saved_autocommit())
+    except Exception:
+        pass
+    return autocommit_text()
+
+
+def mouse_text():
+    """"ON" or "OFF" for click-to-place-caret, read from disk each time."""
+    try:
+        return MOUSE_LABELS[agent_config.read_saved_mouse()]
+    except Exception:
+        return MOUSE_LABELS[agent_config.DEFAULT_MOUSE]
+
+
+def toggle_mouse():
+    """Flip click-to-place-caret and return what it now says. Never raises.
+
+    The same contract as `toggle_ui`, and flipped from disk for the same
+    reason.
+    """
+    try:
+        current = agent_config.read_saved_mouse()
+        agent_config.set_mouse("on" if current == "off" else "off")
+    except Exception:
+        pass
+    return mouse_text()
+
+
+def settings_items():
+    """The Settings rows as they are drawn now: SETTINGS_ITEMS, and Theme under UI.
+
+    The Theme row is only a control while the saved UI is TypeScript, so with
+    Python saved it is absent rather than shown and dead. Moving the UI row to
+    Python hides it and keeps the saved theme. Read from disk and guarded to
+    "no Theme row", like the rows' own readers, so a settings file that cannot
+    be read draws a menu.
+    """
+    try:
+        shown = agent_config.read_saved_ui() == "typescript"
+    except Exception:
+        shown = False
+    if not shown:
+        return SETTINGS_ITEMS
+    at = [item[0] for item in SETTINGS_ITEMS].index("ui") + 1
+    return SETTINGS_ITEMS[:at] + (THEME_ITEM,) + SETTINGS_ITEMS[at:]
+
+
+def theme_text():
+    """"TMT" or "Claude Code" for the TypeScript theme, read from disk each time."""
+    try:
+        return THEME_LABELS[agent_config.read_saved_theme()]
+    except Exception:
+        return THEME_LABELS[agent_config.DEFAULT_THEME]
+
+
+def toggle_theme():
+    """Cycle the theme (tmt, claude, tmt) and return what it now says. Never raises.
+
+    The same contract as `toggle_ui`, and cycled from disk for the same reason.
+    """
+    try:
+        current = agent_config.read_saved_theme()
+        agent_config.set_theme("claude" if current == "tmt" else "tmt")
+    except Exception:
+        pass
+    return theme_text()
+
+
 def _settings_suffix(entry):
     """The value drawn on the right of a Settings row, or "" for a screen.
 
@@ -2165,8 +2337,16 @@ def _settings_suffix(entry):
         return "  " + auto_update_text()
     if entry == "projectcontext":
         return "  " + project_context_text()
+    if entry == "autocommit":
+        return "  " + autocommit_text()
     if entry == "protocol":
         return "  " + protocol_text()
+    if entry == "ui":
+        return "  " + ui_text()
+    if entry == "theme":
+        return "  " + theme_text()
+    if entry == "mouse":
+        return "  " + mouse_text()
     return ""
 
 
@@ -2174,7 +2354,7 @@ def _settings_suffix(entry):
 # label in it, plus one, so there is always a gap between a name and its value.
 _SETTINGS_FIELD_NAMES = ("Provider", "API Key", "Model", "Web Search")
 _SETTINGS_FIELD_WIDTH = max(display_width(name)
-                            for name in _SETTINGS_FIELD_NAMES) + 1
+                            for name in _SETTINGS_FIELD_NAMES) + 2
 
 
 def render_settings_menu_frame(selected=0, stream=None, model_id=None, size=None, phase=None):
@@ -2185,18 +2365,19 @@ def render_settings_menu_frame(selected=0, stream=None, model_id=None, size=None
     width = _content_width(columns)
     provider_id = current_provider()
     model_id = model_id or agent_models.current_model()
-    label_width = max(display_width(item[1]) for item in SETTINGS_ITEMS)
+    items = settings_items()
+    label_width = max(display_width(item[1]) for item in items)
 
     lines = [
         "",
         " " + _paint("Settings", stream, phase),
         "",
-        # All four share a name column one wider than the longest label. The
+        # All four share a name column two wider than the longest label. The
         # default of 10 was exactly the width of "Web Search", which drew it
         # as `Web Searchnot set` -- a label and its value with no gap at all.
         # The number is derived here rather than written out again, so the
         # next label added to this block cannot reintroduce that.
-        _field("Provider", provider_label(provider_id) if provider_id else "not set",
+        _field("Provider", provider_display(provider_id),
                stream, width, name_width=_SETTINGS_FIELD_WIDTH),
         _field("API Key", provider_key_hint(provider_id), stream, width,
                name_width=_SETTINGS_FIELD_WIDTH),
@@ -2221,7 +2402,7 @@ def render_settings_menu_frame(selected=0, stream=None, model_id=None, size=None
         _option_row(index == selected, item[1], item[2], stream, phase, width,
                     label_width,
                     suffix=_settings_suffix(item[0]))
-        for index, item in enumerate(SETTINGS_ITEMS)
+        for index, item in enumerate(items)
     ]
     tail = ["", _footer(stream, ("{up}/{down} Navigate", "Enter Select", "Esc Back"),
                         width)]
@@ -2571,6 +2752,9 @@ _HISTORY_KEYS = {
 }
 
 
+_PASTE_NOISE = re.compile("\x1b\\[20[01]~|[﻿​‌‍⁠ ]")
+
+
 def normalize_text_key(key, allow_multiline=False, allow_history=False):
     """One keystroke for a text field, as (kind, value).
 
@@ -2610,6 +2794,13 @@ def normalize_text_key(key, allow_multiline=False, allow_history=False):
         return ("end", None)
     if key in _TEXT_KEYS:
         return ("key", _TEXT_KEYS[key])
+    if len(key) > 1:
+        # A paste can carry bracketed-paste markers and invisible characters
+        # (a byte-order mark, zero-width spaces) that browsers and password
+        # managers add; any one of them made the whole paste unprintable.
+        key = _PASTE_NOISE.sub("", key)
+        if not key:
+            return ("", "")
     if allow_history and key in _HISTORY_KEYS:
         return ("key", _HISTORY_KEYS[key])
     if key in _TEXT_IGNORED:
@@ -4489,8 +4680,9 @@ def main_menu(stream=None, key_reader=None, region=None, model_id=None,
               cursor=None):
     """Run the startup menu and return the chosen action.
 
-    One of "start", "settings", "help" or "exit". Exhausted input, Esc, q and
-    Ctrl-C all answer "exit", so no path leaves the caller waiting.
+    One of "start", "settings", "help" or "exit". Exhausted input and Ctrl-C
+    answer "exit" at once; Esc and q ask "Quit TMT?" first and Enter confirms,
+    so no path leaves the caller waiting and none quits by accident.
 
     `busy` is a CALLABLE answering what is still running, re-asked on every
     frame, because a background agent can finish while the menu is open and
@@ -4530,7 +4722,8 @@ def main_menu(stream=None, key_reader=None, region=None, model_id=None,
 
     opening = menu_items(resuming=resuming, busy=bool(running()))
     keys = [item[0] for item in opening]
-    state = {"key": cursor if cursor in keys else opening[selected % len(opening)][0]}
+    state = {"key": cursor if cursor in keys else opening[selected % len(opening)][0],
+             "confirm": False}
 
     def place(items):
         """Where the cursor sits in `items`, and never off the end of them."""
@@ -4544,11 +4737,16 @@ def main_menu(stream=None, key_reader=None, region=None, model_id=None,
         note = running()
         items = menu_items(resuming=resuming, busy=bool(note))
         return render_startup_frame(place(items), stream, model_id, workspace,
-                                    resuming=resuming, busy=note)
+                                    resuming=resuming, busy=note,
+                                    confirm=state["confirm"])
 
     def on_key(key):
-        if key in (None, "esc", "quit", "interrupt"):
+        if key in (None, "interrupt") or (state["confirm"] and key == "enter"):
             return "exit"
+        if key in ("esc", "quit") and not state["confirm"]:
+            state["confirm"] = True       # Esc is Back everywhere else: ask first
+            return None
+        state["confirm"] = False
         items = menu_items(resuming=resuming, busy=bool(running()))
         index = place(items)
         if key == "up":
@@ -4650,6 +4848,109 @@ def provider_screen(stream=None, key_reader=None, region=None, active_id=None):
     return _drive(render, key_reader, region, on_key) or None
 
 
+ROUTE_ROWS = (("api", "API key", "pay per use, with a key"),
+              ("subscription", "Claude subscription", "your signed-in Claude Code"))
+
+
+def route_status():
+    """One sentence on whether Claude Code is installed and signed in here."""
+    try:
+        return _adapter("claude_cli").status()[2]
+    except Exception:
+        return "Claude Code could not be checked."
+
+
+def render_route_frame(selected=0, stream=None, size=None, phase=None):
+    """How Anthropic is reached: with a key, or through Claude Code's own sign-in."""
+    stream = sys.stdout if stream is None else stream
+    columns, rows = _terminal(size)
+    phase = gradient_phase() if phase is None else phase
+    width = _content_width(columns)
+    store = _credentials()
+    # Only the route in use is "active": with another provider selected neither is.
+    active = (getattr(store, "anthropic_route", lambda: "api")()
+              if current_provider() == "anthropic" else "")
+    label_width = max(display_width(row[1]) for row in ROUTE_ROWS)
+    head = ["", " " + _paint("Anthropic", stream, phase), "",
+            _dim(fit_to_width(" How TMT reaches Claude models.", width), stream),
+            _rule(stream, phase, width)]
+    options = [_option_row(index == selected, label, detail, stream, phase, width,
+                           label_width, suffix="  (active)" if name == active else "")
+               for index, (name, label, detail) in enumerate(ROUTE_ROWS)]
+    tail = ["", _dim(fit_to_width(" " + route_status(), width), stream), "",
+            _footer(stream, ("{up}/{down} Navigate", "Enter Select", "Esc Back"), width)]
+    return _fit_menu(head, options, tail, rows, selected, stream, width)
+
+
+def route_screen(stream=None, key_reader=None, region=None):
+    """Choose the Anthropic route. Saves it and returns it, or None when backed out of."""
+    stream = sys.stdout if stream is None else stream
+    if key_reader is None:
+        if not is_interactive(stream):
+            return None
+        key_reader = _default_reader()
+    region = LiveRegion(stream) if region is None else region
+    state = {"selected": 0}
+
+    def on_key(key):
+        if key in (None, "esc", "quit", "interrupt"):
+            return ""
+        if key in ("up", "down"):
+            state["selected"] = (state["selected"] + (1 if key == "down" else -1)) % len(ROUTE_ROWS)
+        elif key == "enter":
+            return ROUTE_ROWS[state["selected"]][0]
+        return None
+
+    route = _drive(lambda: render_route_frame(state["selected"], stream), key_reader, region, on_key)
+    try:
+        return _credentials().set_anthropic_route(route) if route else None
+    except Exception:
+        return None
+
+
+FORGET_ROWS = (("keep", "Keep the key", "stored, but not used on this route"),
+               ("forget", "Forget the key", "remove the stored Anthropic API key"))
+
+
+def forget_key_screen(stream=None, key_reader=None, region=None):
+    """Offer to forget the stored Anthropic key. True only when the user chose to."""
+    stream = sys.stdout if stream is None else stream
+    if key_reader is None:
+        if not is_interactive(stream):
+            return False
+        key_reader = _default_reader()
+    region = LiveRegion(stream) if region is None else region
+    state = {"selected": 0}
+
+    def render():
+        columns, rows = _terminal(None)
+        phase = gradient_phase()
+        width = _content_width(columns)
+        label_width = max(display_width(row[1]) for row in FORGET_ROWS)
+        head = ["", " " + _paint("Stored API key", stream, phase), "",
+                _dim(fit_to_width(" The subscription does not use your Anthropic API key.", width), stream),
+                _rule(stream, phase, width)]
+        options = [_option_row(index == state["selected"], label, detail, stream, phase,
+                               width, label_width)
+                   for index, (_name, label, detail) in enumerate(FORGET_ROWS)]
+        tail = ["", _footer(stream, ("{up}/{down} Navigate", "Enter Select", "Esc Keep"), width)]
+        return _fit_menu(head, options, tail, rows, state["selected"], stream, width)
+
+    def on_key(key):
+        if key in (None, "esc", "quit", "interrupt"):
+            return "keep"
+        if key in ("up", "down"):
+            state["selected"] = (state["selected"] + (1 if key == "down" else -1)) % len(FORGET_ROWS)
+        elif key == "enter":
+            return FORGET_ROWS[state["selected"]][0]
+        return None
+
+    return _drive(render, key_reader, region, on_key) == "forget"
+
+
+MAX_KEY_LENGTH = 200
+
+
 def api_key_screen(provider_id=None, stream=None, key_reader=None, region=None,
                    opening="", identify=False):
     """Take an API key for one provider. Returns its id when one was saved.
@@ -4714,6 +5015,13 @@ def api_key_screen(provider_id=None, stream=None, key_reader=None, region=None,
             if not key:
                 message = "Nothing was typed. Paste the key, or press Esc to go back."
                 continue
+            if len(key) > MAX_KEY_LENGTH:
+                # A paste of a whole page or the wrong clipboard is not a key,
+                # and storing it only to have the provider refuse it leaves junk.
+                typed, message = [], ("That is %d characters; a key is shorter than %d. "
+                                      "Paste just the key, or press Esc to go back."
+                                      % (len(key), MAX_KEY_LENGTH))
+                continue
             if identify:
                 # The first-run path. What was pasted has to BE a key before
                 # anything is stored, and the key itself says which service it
@@ -4763,6 +5071,17 @@ def provider_setup(stream=None, key_reader=None, region=None, text_reader=None):
         chosen = provider_screen(stream=stream, key_reader=key_reader, region=region)
         if not chosen:
             return None
+        if chosen == "anthropic" and hasattr(_credentials(), "set_anthropic_route"):
+            route = route_screen(stream=stream, key_reader=key_reader, region=region)
+            if not route:
+                continue
+            if route == "subscription":
+                store = _credentials()
+                if store.has_stored_key("anthropic") and forget_key_screen(
+                        stream=stream, key_reader=key_reader, region=region):
+                    store.clear_credential("anthropic")
+                _select_provider(chosen)
+                return chosen
         if provider_has_key(chosen):
             _select_provider(chosen)
             return chosen
@@ -4951,12 +5270,15 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
     def on_key(key):
         if key in (None, "esc", "quit", "interrupt"):
             return "done"
+        # Read per key: the Theme row comes and goes with the UI row.
+        items = settings_items()
+        state["selected"] %= len(items)
         if key == "up":
-            state["selected"] = (state["selected"] - 1) % len(SETTINGS_ITEMS)
+            state["selected"] = (state["selected"] - 1) % len(items)
         elif key == "down":
-            state["selected"] = (state["selected"] + 1) % len(SETTINGS_ITEMS)
+            state["selected"] = (state["selected"] + 1) % len(items)
         elif key == "enter":
-            entry = SETTINGS_ITEMS[state["selected"]][0]
+            entry = items[state["selected"]][0]
             if entry == "back":
                 return "done"
             if entry == "projectcontext":
@@ -4971,11 +5293,21 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
                 # rebuilt on the next pass of `_drive`, which re-reads the
                 # setting, so the row shows the new value immediately.
                 toggle_auto_update()
+            elif entry == "autocommit":
+                toggle_autocommit()
             elif entry == "protocol":
                 # The third switch, toggled in place for the same reason as
                 # the other two: there is no screen behind it, and the row
                 # re-reads the file on the next pass of `_drive`.
                 toggle_protocol()
+            elif entry == "ui":
+                # The fourth switch, toggled in place. Nothing on screen
+                # changes but the row: the front end is read at launch.
+                toggle_ui()
+            elif entry == "theme":
+                toggle_theme()
+            elif entry == "mouse":
+                toggle_mouse()
             elif entry == "provider":
                 provider_setup(stream=stream, key_reader=key_reader, region=region,
                                text_reader=text_reader)
@@ -4993,8 +5325,9 @@ def settings_screen(stream=None, key_reader=None, region=None, active_id=None,
                 # here". A provider's default is not a choice made here.
                 state["model"] = agent_models.current_model()
             elif entry == "key":
-                api_key_screen(current_provider(), stream=stream,
-                               key_reader=text_reader, region=region)
+                if not _uses_subscription(current_provider()):
+                    api_key_screen(current_provider(), stream=stream,
+                                   key_reader=text_reader, region=region)
             elif entry == "websearch":
                 # Chained exactly as `provider` is: choose the backend, then
                 # paste its key. Nothing is returned to Settings because
@@ -5062,9 +5395,13 @@ def run_startup(stream=None, key_reader=None, model_id=None, workspace=None,
     text_reader = key_reader
     if key_reader is None:
         key_reader = _default_reader()
+        # Named here, not left None: Settings reads "a reader was given" as
+        # "scripted" and would hand the key screens the menu reader, which
+        # turns every typed character into a tick.
+        text_reader = _default_text_reader()
 
     region = LiveRegion(stream)
-    workspace = agent_config.ROOT_DIR if workspace is None else workspace
+    workspace =agent_config.ROOT_DIR if workspace is None else workspace
     selected = 0
     cursor = None
     try:

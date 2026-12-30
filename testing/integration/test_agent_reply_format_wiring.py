@@ -97,15 +97,18 @@ def _drive(box_keys=None, region=None):
 def test_settings_offers_the_row_above_the_danger_zone_with_back_still_last():
     """The way in. The Danger Zone's own comment says nothing that changes a
     preference may sit below it and the existing tests pin the last two ids, so
-    the new row has to be the third from the end -- not the second, which would
-    put a switch between a preference and the program's removal."""
+    the new row has to be above it, never between it and `Back`, which would
+    put a switch between a preference and the program's removal. It was third
+    from the end until the UI and Click To Place Caret rows were added below it
+    (and still above the Danger Zone), so it is fifth now."""
     ids = [item[0] for item in agent_menu.SETTINGS_ITEMS]
     labels = {item[0]: item[1] for item in agent_menu.SETTINGS_ITEMS}
     details = {item[0]: item[2] for item in agent_menu.SETTINGS_ITEMS}
     assert "protocol" in ids, ids
     assert labels["protocol"] == ROW, labels["protocol"]
     assert ids[-2:] == ["danger", "back"], ids
-    assert ids.index("protocol") == len(ids) - 3, ids
+    assert ids[-4:-2] == ["ui", "mouse"], ids
+    assert ids.index("protocol") == len(ids) - 5, ids
     assert ids.index("protocol") > ids.index("autoupdate"), ids
     assert details["protocol"].strip(), details["protocol"]
     # The existing tests count rows containing the word OFF to find the one
@@ -467,8 +470,9 @@ def _called_in(tree, function):
 
 def test_every_way_in_re_reads_the_reply_format():
     """A setting written by the menu and never re-read lasts one session and
-    quietly reverts. TMT can start a session from three places -- a normal
-    launch, a CI run, and a return to the menu from inside a session -- and the
+    quietly reverts. TMT can start a session from four places -- a normal
+    launch, a CI run, a return to the menu from inside a session, and the
+    startup screens the TypeScript front end runs (`run_prelude`) -- and the
     format has to be re-read at each of them.
 
     The CI run is included deliberately, unlike `refresh_auto_update`: that one
@@ -476,8 +480,8 @@ def test_every_way_in_re_reads_the_reply_format():
     this one changes what the model is asked to write.
     """
     source = Path(TMT.__file__).read_text(encoding="utf-8")
-    assert source.count("agent_config.refresh_protocol()") == 3, \
+    assert source.count("agent_config.refresh_protocol()") == 4, \
         source.count("agent_config.refresh_protocol()")
     tree = ast.parse(source)
-    for function in ("main", "run_ci", "_return_to_menu"):
+    for function in ("main", "run_ci", "_return_to_menu", "run_prelude"):
         assert _called_in(tree, function), function + " never re-reads it"
