@@ -1,5 +1,6 @@
 """Action dispatch and conversation-context helpers."""
 
+import json
 import difflib
 import re
 from collections import Counter
@@ -1562,7 +1563,39 @@ def _confirmation(context):
     return confirm
 
 
+_EDITS = ("write_file", "append_file", "patch_file", "replace_lines", "write_files")
+
+
+def _syntax_note(obj):
+    """A line per edited .py or .json file that no longer parses, else ""."""
+    if obj.get("action") not in _EDITS:
+        return ""
+    entries = obj.get("files") if obj.get("action") == "write_files" else [obj]
+    notes = []
+    for entry in entries if isinstance(entries, list) else ():
+        name = str(entry.get("path", "")) if isinstance(entry, dict) else ""
+        kind = name.rsplit(".", 1)[-1].lower()
+        # tsconfig and jsconfig are JSON with comments, which json refuses.
+        if kind not in ("py", "json") or name.rsplit("/", 1)[-1].startswith(("tsconfig", "jsconfig")):
+            continue
+        try:
+            text = safe_path(name).read_text(encoding="utf-8-sig")
+            compile(text, name, "exec") if kind == "py" else json.loads(text)
+        except (SyntaxError, json.JSONDecodeError) as error:
+            notes.append(f"\nSyntax check FAILED, fix this next: {name} line {error.lineno}: {error.msg}")
+        except (OSError, ValueError):
+            continue  # refused, missing or binary: the edit's own result says so
+    return "".join(notes)
+
+
 def execute_action(obj, context=None):
+    """Run one action object, with a syntax check after an edit."""
+    result = _execute_action(obj, context)
+    note = _syntax_note(obj)
+    return result + note if note else result
+
+
+def _execute_action(obj, context=None):
     """Run one action object and return its result.
 
     `context` carries per-task authority, currently {'push_authorized': bool}.

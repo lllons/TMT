@@ -494,7 +494,7 @@ PREFERENCE_RULES = r"""=== EDITING PREFERENCES - FOLLOW IN THIS ORDER ===
 8. Files under 8 KB are already pasted below - do not read them again, just act on them. For anything larger use read_lines with a range instead of read_file.
 9. Use grep to locate the code before editing it, rather than guessing a path or dumping a whole file.
 10. Prefer one batch over many turns: put independent steps in a single "actions" array.
-11. BATCH EVERY READ. Before replying, list what you already know you need - files to read, greps, globs, git_diff - and send ALL of it in this one reply, as one multi_tool with the calls listed or with "for_each" naming the files. A lone read is right only when the next call depends on its result. One read per reply is a mistake: each reply costs the user a full wait."""
+11. Several reads or searches: ALWAYS batch them. Before replying, list what you already know you need - files to read, greps, globs, git_diff - and send ALL of it in this one reply, as one multi_tool with the calls listed or with "for_each" naming the files. A lone read is right only when the next call depends on its result. One read per reply is a mistake: each reply costs the user a full wait."""
 
 TOOL_CHOICE_RULES = r"""=== CHOOSING A TOOL - ALWAYS TAKE THE NARROWEST ONE ===
 Every one of these answers a different question. Reading a whole file to find one line is the mistake they exist to stop.
