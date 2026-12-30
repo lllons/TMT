@@ -344,6 +344,8 @@ export function createInkSessionScreen(options: SessionScreenOptions): InkSessio
       return emitSubmit(confirm ? '/undo confirm' : '/undo');
     }
     if (key === 'enter') return submit();
+    // Up on an empty box takes the last queued line back, to edit it or drop it (Ctrl-C).
+    if (!asking && key === 'up' && !editor.value && queue.length > 0) return editor.insert(queue.pop()!.line, true);
     if (!asking && (key === 'up' || key === 'down')) return recall(key === 'up' ? 1 : -1);
     if (!asking && key === 'tab') return complete();
     if (key === 'escape' && asking) return closeAsk(null);
