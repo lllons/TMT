@@ -367,7 +367,9 @@ class App {
         this.replyText = '';
         screen.setReply('');
         const text = item.text ?? '';
-        if (text.trim()) this.block(Answer, { text });
+        // A failure the backend words as an answer (`OpenRouter error — HTTP 429 …`) is drawn as the error it is.
+        if (/^[\w .]{1,30} error — /.test(text)) this.block(Notice, { kind: 'error', text });
+        else if (text.trim()) this.block(Answer, { text });
         else this.commitRendered(item.rows);
         return;
       }
