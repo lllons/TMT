@@ -32,6 +32,7 @@ _URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]*@")
 # command, exit code and failure is written down where it can be read after the
 # fact. The directory is git-ignored: this is diagnostics, not source.
 LOG_DIR = agent_config.INSTALL_DIR / "logs"
+LOGS_KEPT = 50
 LOGGING = os.environ.get("TMT_GIT_LOG", "1").lower() not in {"0", "false", "no", "off"}
 _log_file = None
 
@@ -41,6 +42,12 @@ def log_path():
     global _log_file
     if _log_file is None:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        # The names start with the time, so name order is age order.
+        for old in sorted(LOG_DIR.glob("tmt-git-*.log"))[:-LOGS_KEPT]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
         stamp = time.strftime("%Y%m%d-%H%M%S")
         _log_file = LOG_DIR / f"tmt-git-{stamp}-{os.getpid()}.log"
         _write(f"# TMT git log, started {time.strftime('%Y-%m-%d %H:%M:%S')}")
