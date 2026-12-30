@@ -250,7 +250,7 @@ bash - keys: command. Optional: operation ("run" is the default; also "start", "
   {"action":"bash","command":"python run_tests.py","progress":"Running the test suite."}
   {"action":"bash","command":"npm run build && npm test","cwd":"web","timeout":600,"progress":"Building and testing the web package."}
   {"action":"bash","command":"make build 2>&1 | tail -40","progress":"Building, and keeping the end of the log."}
-Something long-lived is STARTED rather than run, and collected afterwards. At most 4 at a time, and every one is stopped when the session ends.
+Something long-lived is STARTED rather than run, and collected afterwards. ALWAYS "start" a command that never exits by itself (dev server, watcher) or is likely to take over a minute (full test suite, install, big build): "run" blocks you until it ends or times out. Then carry on with other work and read it with "logs". At most 4 at a time, and every one is stopped when the session ends.
   {"action":"bash","operation":"start","command":"npm run dev","progress":"Starting the dev server in the background."}
   {"action":"bash","operation":"status","progress":"Checking what is still running."}
   {"action":"bash","operation":"logs","id":"1","progress":"Reading what the dev server has printed."}
