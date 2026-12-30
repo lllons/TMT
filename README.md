@@ -12,10 +12,12 @@
 </p>
 
 
-## "Too Many Tools" — a CLI coding agent. It edits files in a controlled workspace, runs commands through a safe shell, runs your own code in many languages, and commits and pushes automatically on any repository.
+## "Too Many Tools" — a CLI coding agent. It edits files in a controlled workspace, runs shell commands through a strongly fortified environment, runs your own code in many languages, and commits and pushes automatically on any repo.
 
 >**Needs Python 3.8+.** Install it with `npm install -g tmtcode` (Node 14+ and git),
 >or from a clone with pip.
+
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/lllons/tmt?utm_source=readme&utm_medium=badge)
 
 ## Quick start
 
