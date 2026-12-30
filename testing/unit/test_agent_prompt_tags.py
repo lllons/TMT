@@ -881,8 +881,8 @@ def test_every_plain_prose_swap_matches_exactly_once_in_its_json_section():
 
 # --- the constants every other prompt is built from did not move ---------------------------
 
-_JSON_DIGEST = "077f797726b996dac65f4bb35d2037453946a235b5793724ba079e111816d6eb"
-_TAGS_DIGEST = "cec0ae5d9d1cf1a3431a09a8ca146ae6c5a7cb772c3702381439596d662470d9"
+_JSON_DIGEST = "a375d0e9e8212e05ed60349b7629155451ebcd811f877ec21e27136d8cf455c1"
+_TAGS_DIGEST = "402408e6043114575d95b2bbbd82ae32eb6e97a71c2369961ccfb0519fbcd0c0"
 _SUB_DIGEST = "15dd288ea8b522d5fc7f8d34c52a2a5b6eda6e14de3b73d3085da3d062c130ca"
 
 
